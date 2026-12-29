@@ -162,3 +162,53 @@ def test_rule_filtering_and_ignore_words(pipeline: TigrinyaPipeline):
 
     ignored = pipeline.check("ገብረረ።", ignore_words={"ገብረረ"})
     assert "MORFOLOGIK_RULE_TI" not in _ids(ignored)
+
+
+def test_apostrophe_clitics_and_contractions(pipeline: TigrinyaPipeline):
+    # Allowed enclitics: both word+suffix and word'suffix must pass cleanly
+    for ok_sent in (
+        "ክሓቱውን ይኽእሉ እዮም።",
+        "ክሓቱ'ውን ይኽእሉ እዮም።",
+        "ከምኡዶ ኣይኮነን፧",
+        "ከምኡ'ዶ ኣይኮነን፧",
+        "ንሱ'ኳ መጺኡ እዩ።",
+        "ንሱኳ መጺኡ እዩ።",
+        "ግበር'ሞ ክንርኢ።",
+        "ሓቂ'ኮ እዩ።",
+        "ንሱ 'ሰላም' ኢሉ።",
+    ):
+        assert pipeline.check(ok_sent) == [], f"Unexpected matches for {ok_sent!r}: {pipeline.check(ok_sent)}"
+
+    # Un-elided attached እውን -> flagged by speller suggesting ውን (not 'ውን) and spaced እውን
+    m_unelided = pipeline.check("ክሓቱእውን።")
+    sp_unelided = [m for m in m_unelided if m.rule_id == "MORFOLOGIK_RULE_TI"]
+    assert len(sp_unelided) == 1
+    assert sp_unelided[0].replacements[0] == "ክሓቱውን"
+    assert "ክሓቱ እውን" in sp_unelided[0].replacements
+
+    # Disabling TI_APOSTROPHE_CONTRACTION cleanly skips apostrophe rules without flagging as typos
+    assert pipeline.check("ይኽእሉ'ዮም።", disabled_rules=["TI_APOSTROPHE_CONTRACTION"]) == []
+
+    # Misspelled base + 'ውን -> suggest correction with ውን (not 'ውን)
+    m_typo = pipeline.check("ገብረረ'ውን።")
+    sp_typo = [m for m in m_typo if m.rule_id == "MORFOLOGIK_RULE_TI"]
+    assert len(sp_typo) == 1
+    assert any(s.endswith("ውን") and "'" not in s for s in sp_typo[0].replacements)
+
+    # Split-required contractions: copula ('ዮም), existential ('ሎ), demonstrative ('ዚ), 'ምበር
+    m_cop = pipeline.check("ይኽእሉ'ዮም።")
+    assert [m.rule_id for m in m_cop] == ["TI_APOSTROPHE_CONTRACTION"]
+    assert m_cop[0].replacements == ["ይኽእሉ እዮም"]
+
+    m_cop_sp = pipeline.check("ይኽእሉ 'ዮም።")
+    assert [m.rule_id for m in m_cop_sp] == ["TI_APOSTROPHE_CONTRACTION"]
+    assert m_cop_sp[0].replacements == ["እዮም"]
+
+    m_ex = pipeline.check("ከምኡ'ሎ።")
+    assert m_ex[0].replacements == ["ከምኡ ኣሎ"]
+
+    m_dem = pipeline.check("ኣብ'ዚ።")
+    assert m_dem[0].replacements == ["ኣብ እዚ", "ኣብዚ"]
+
+    m_conj = pipeline.check("ከምኡ'ምበር።")
+    assert m_conj[0].replacements == ["ከምኡ እምበር"]

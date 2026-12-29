@@ -7,6 +7,7 @@ from ..nlp.speller import TigrinyaDFASpeller
 from ..nlp.tagger import TigrinyaTagger
 from .base import BaseRule
 from .context_rule import WrongWordInContextRule
+from .contraction_rule import ApostropheContractionRule
 from .grammar_rule import load_yaml_grammar_rules
 from .orthography_rule import ArchaicGeezRule, SpellingCoherencyRule
 from .punctuation_rule import EthiopicPunctuationRule, MultipleWhitespaceRule, UnpairedBracketsRule
@@ -19,6 +20,7 @@ class RuleRegistry:
     def __init__(self, data_dir: Path, speller: TigrinyaDFASpeller, tagger: TigrinyaTagger):
         self.rules: List[BaseRule] = [
             TigrinyaSpellerRule(speller),
+            ApostropheContractionRule(speller),
             ArchaicGeezRule(speller),
             MultipleWhitespaceRule(),
             EthiopicPunctuationRule(),

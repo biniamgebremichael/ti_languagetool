@@ -2,6 +2,7 @@
 
 from typing import List
 
+from ..nlp.clitics import ALLOWED_ENCLITICS, FULL_TO_ELIDED_PARTICLE, SPLIT_CONTRACTIONS, split_apostrophe_token
 from ..nlp.geez import ETHIOPIC_WORD_RE, has_archaic_geez, normalize_geez
 from ..nlp.speller import TigrinyaDFASpeller
 from .base import BaseRule, RuleContext, RuleMatch
@@ -22,17 +23,55 @@ class TigrinyaSpellerRule(BaseRule):
         for sent in ctx.sentences:
             for tok in sent.words:
                 w = tok.text
-                if not tok.is_ethiopic_word or len(w) < 2 or not ETHIOPIC_WORD_RE.match(w):
+                if not tok.is_ethiopic_word or len(w) < 2:
                     continue
                 if w in ctx.ignore_words or normalize_geez(w) in ctx.ignore_words:
                     continue
+
+                if tok.has_apostrophe:
+                    parts = split_apostrophe_token(w)
+                    if parts is None:
+                        continue
+                    left, tail = parts
+                    # Split-required contractions and spaced enclitics are handled by TI_APOSTROPHE_CONTRACTION
+                    if tail in SPLIT_CONTRACTIONS or (not left and tail in ALLOWED_ENCLITICS):
+                        continue
+                else:
+                    if not ETHIOPIC_WORD_RE.match(w):
+                        continue
+                    # Un-elided particle attachments (e.g. ክሓቱእውን -> ክሓቱውን / ክሓቱ እውን)
+                    unelided_handled = False
+                    for full_p, elided_p in FULL_TO_ELIDED_PARTICLE.items():
+                        if w != full_p and w.endswith(full_p):
+                            base = w[: -len(full_p)]
+                            if len(base) >= 2 and self.speller.in_dfa_or_clitic(base):
+                                matches.append(
+                                    RuleMatch(
+                                        rule_id=self.rule_id,
+                                        sub_id="UNELIDED_PARTICLE",
+                                        rule_description=self.description,
+                                        category_id=self.category_id,
+                                        category_name=self.category_name,
+                                        issue_type=self.issue_type,
+                                        message=f"'{base}{elided_p}' (ወይ '{base} {full_p}') ተጠቐም፤ '{full_p}' ተላጊቡ ኣይጽሓፍን።",
+                                        short_message="ቅኑዕ ጥብቆ",
+                                        offset=tok.start,
+                                        length=tok.end - tok.start,
+                                        replacements=[f"{base}{elided_p}", f"{base} {full_p}"],
+                                    )
+                                )
+                                unelided_handled = True
+                                break
+                    if unelided_handled:
+                        continue
+
                 if self.speller.in_dfa_or_clitic(w):
                     continue
 
                 # If archaic Ge'ez variant normalizes to a valid word, let the dedicated
                 # TI_ARCHAIC_GEEZ rule handle it when only archaic chars differ.
                 norm = normalize_geez(w)
-                if has_archaic_geez(w) and self.speller.in_dfa_or_clitic(norm):
+                if not tok.has_apostrophe and has_archaic_geez(w) and self.speller.in_dfa_or_clitic(norm):
                     continue
 
                 suggestions = self.speller.suggest(

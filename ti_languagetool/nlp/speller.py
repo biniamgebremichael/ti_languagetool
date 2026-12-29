@@ -8,10 +8,12 @@ import time
 from pathlib import Path
 from typing import AbstractSet, Callable, Dict, List, Optional, Set, Tuple
 
+from .clitics import ALLOWED_ENCLITICS, split_apostrophe_token
 from .geez import ETHIOPIC_WORD_RE, geez_sub_cost, labiovelar_variants, normalize_geez
 
 _PROCLITIC_PREPS = ("ን", "ብ")
 _NOMINAL_ENCLITICS = ("ን", "ውን", "ስ", "ዶ")
+_ALL_STRIPPABLE_ENCLITICS = tuple(dict.fromkeys((*_NOMINAL_ENCLITICS, *ALLOWED_ENCLITICS)))
 
 
 def _geez_edit_distance(a: str, b: str) -> float:
@@ -142,8 +144,10 @@ class TigrinyaDFASpeller:
             cur = nxt
         return self._is_final[cur]
 
-    def in_dfa_or_clitic(self, word: str) -> bool:
-        """Accept exact DFA match or licensed nominal proclitic+stem+enclitic (e.g. ንዝርግሐን, ንደማሙን)."""
+    def _in_dfa_or_nominal_clitic(self, word: str) -> bool:
+        """Accept exact DFA word or licensed nominal proclitic+stem+enclitic (without apostrophe)."""
+        if not word or not ETHIOPIC_WORD_RE.match(word):
+            return False
         if self.in_dfa(word):
             return True
         for pre in ("", *_PROCLITIC_PREPS):
@@ -170,9 +174,31 @@ class TigrinyaDFASpeller:
                     return True
         return False
 
+    def in_dfa_or_clitic(self, word: str) -> bool:
+        """Accept exact DFA match, nominal clitics, or allowed enclitics (e.g. ክሓቱውን, ክሓቱ'ውን)."""
+        parts = split_apostrophe_token(word)
+        if parts is not None:
+            left, tail = parts
+            if left and tail in ALLOWED_ENCLITICS and len(left) >= 2:
+                return self._in_dfa_or_nominal_clitic(left)
+            return False
+
+        if self._in_dfa_or_nominal_clitic(word):
+            return True
+
+        for enc in ALLOWED_ENCLITICS:
+            if word.endswith(enc):
+                base = word[: -len(enc)]
+                if len(base) >= 2 and self._in_dfa_or_nominal_clitic(base):
+                    return True
+        return False
+
     def is_correct(self, word: str, ignore_words: Optional[AbstractSet[str]] = None) -> bool:
         w = (word or "").strip()
-        if not w or len(w) < 2 or not ETHIOPIC_WORD_RE.match(w):
+        if not w or len(w) < 2:
+            return True
+        parts = split_apostrophe_token(w)
+        if parts is None and not ETHIOPIC_WORD_RE.match(w):
             return True
         if ignore_words and (w in ignore_words or normalize_geez(w) in ignore_words):
             return True
@@ -192,7 +218,7 @@ class TigrinyaDFASpeller:
         for pre in ("", *_PROCLITIC_PREPS):
             if pre and not norm.startswith(pre):
                 continue
-            for enc in ("", *_NOMINAL_ENCLITICS):
+            for enc in ("", *_ALL_STRIPPABLE_ENCLITICS):
                 if enc and not norm.endswith(enc):
                     continue
                 if not pre and not enc:
@@ -295,12 +321,23 @@ class TigrinyaDFASpeller:
         ignore_words: Optional[AbstractSet[str]] = None,
     ) -> List[str]:
         w = (word or "").strip()
-        if not w or len(w) < 2 or not ETHIOPIC_WORD_RE.match(w):
+        if not w or len(w) < 2:
             return []
         if ignore_words and (w in ignore_words or normalize_geez(w) in ignore_words):
             return []
         self.ensure_loaded()
         if self.in_dfa_or_clitic(w):
+            return []
+
+        parts = split_apostrophe_token(w)
+        if parts is not None:
+            left, tail = parts
+            if left and tail in ALLOWED_ENCLITICS and len(left) >= 2:
+                # Suggest without apostrophe (e.g. ክሓቱውን rather than ክሓቱ'ውን)
+                return [f"{s}{tail}" for s in self.suggest(left, max_suggestions=max_suggestions, ignore_words=ignore_words)]
+            return []
+
+        if not ETHIOPIC_WORD_RE.match(w):
             return []
 
         candidates: Dict[str, float] = {}
@@ -336,7 +373,7 @@ class TigrinyaDFASpeller:
         for pre in ("", *_PROCLITIC_PREPS):
             if pre and not norm.startswith(pre):
                 continue
-            for enc in ("", *_NOMINAL_ENCLITICS):
+            for enc in ("", *_ALL_STRIPPABLE_ENCLITICS):
                 if enc and not norm.endswith(enc):
                     continue
                 if not pre and not enc:
