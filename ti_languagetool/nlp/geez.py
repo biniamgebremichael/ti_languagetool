@@ -75,13 +75,13 @@ def labiovelar_variants(word: str) -> List[str]:
 
 
 def geez_sub_cost(a: str, b: str) -> float:
-    """Substitution cost sensitive to Fidel confusables and same-consonant vowel order."""
+    """Substitution cost tuned for Tigrinya: Fidel confusables & vowel orders << consonant swaps."""
     if a == b:
         return 0.0
     if b in CONFUSABLE_MAP.get(a, ()):
-        return 0.25
+        return 0.20
     oa, ob = ord(a), ord(b)
     if 0x1200 <= oa <= 0x1357 and 0x1200 <= ob <= 0x1357:
         if (oa - 0x1200) // 8 == (ob - 0x1200) // 8:
-            return 0.35
-    return 1.0
+            return 0.20
+    return 1.15

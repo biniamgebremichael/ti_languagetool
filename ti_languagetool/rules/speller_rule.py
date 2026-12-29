@@ -26,13 +26,13 @@ class TigrinyaSpellerRule(BaseRule):
                     continue
                 if w in ctx.ignore_words or normalize_geez(w) in ctx.ignore_words:
                     continue
-                if self.speller.in_dfa(w):
+                if self.speller.in_dfa_or_clitic(w):
                     continue
 
                 # If archaic Ge'ez variant normalizes to a valid word, let the dedicated
                 # TI_ARCHAIC_GEEZ rule handle it when only archaic chars differ.
                 norm = normalize_geez(w)
-                if has_archaic_geez(w) and self.speller.in_dfa(norm):
+                if has_archaic_geez(w) and self.speller.in_dfa_or_clitic(norm):
                     continue
 
                 suggestions = self.speller.suggest(

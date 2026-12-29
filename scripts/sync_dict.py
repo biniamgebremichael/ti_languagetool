@@ -252,6 +252,81 @@ def build_multi_pos_lexicon(pyfoma_dir: Path) -> Dict[str, List[Tuple[str, str]]
     return dict(lex)
 
 
+def ethiopic_order(ch: str) -> int:
+    code = ord(ch)
+    if 0x1200 <= code <= 0x1357:
+        return (code - 0x1200) % 8
+    return -1
+
+
+def with_order(stem: str, target_order: int) -> str:
+    if not stem:
+        return stem
+    code = ord(stem[-1])
+    if 0x1200 <= code <= 0x1357:
+        base = code - ((code - 0x1200) % 8)
+        order = (code - 0x1200) % 8
+        if order < 7:
+            return stem[:-1] + chr(base + target_order)
+    return stem
+
+
+def _in_dfa(init_id: int, is_final: List[bool], trans: List[Dict[str, int]], word: str) -> bool:
+    cur = init_id
+    for ch in word:
+        nxt = trans[cur].get(ch)
+        if nxt is None:
+            return False
+        cur = nxt
+    return is_final[cur]
+
+
+def build_broken_plural_misspellings(
+    pyfoma_dir: Path,
+    init_id: int,
+    is_final: List[bool],
+    trans: List[Dict[str, int]],
+) -> Dict[str, List[str]]:
+    """Map blocked over-regularized plurals (e.g. ድሙታት, መጽሓፍታት) to accepted broken plurals."""
+    out: Dict[str, List[str]] = {}
+    rc_path = pyfoma_dir / "data" / "root_constraints.jsonl"
+    if not rc_path.exists():
+        return out
+
+    with rc_path.open("r", encoding="utf-8") as fh:
+        for raw in fh:
+            line = raw.strip()
+            if not line:
+                continue
+            rec = json.loads(line)
+            if rec.get("pos") not in ("N", "ADJ"):
+                continue
+            lemma = normalize_geez(rec.get("lemma", ""))
+            if not lemma or len(lemma) < 2:
+                continue
+            sc = rec.get("slot_constraints", {})
+            broken = [normalize_geez(x) for x in (sc.get("accepted_broken_plurals") or []) if x]
+            if not broken:
+                continue
+            allowed = set(sc.get("allowed_plural_rules") or [])
+            if "NOUNPLURAL_tat" in allowed or "NOUNPLURAL_I_tat" in allowed:
+                continue
+
+            lo = ethiopic_order(lemma[-1])
+            naive_cands = {lemma + "ታት"}
+            if lo in (0, 2):
+                naive_cands.add(with_order(lemma, 5) + "ታት")
+            if lo == 5:
+                naive_cands.add(with_order(lemma, 3) + "ት")
+            else:
+                naive_cands.add(lemma + "ኣት")
+
+            for bad in naive_cands:
+                if not _in_dfa(init_id, is_final, trans, bad):
+                    out[bad] = broken
+    return out
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description="Sync ti_pyfoma artifacts to ti_languagetool/data")
     ap.add_argument("--pyfoma-dir", type=Path, default=DEFAULT_PYFOMA_DIR, help="Path to ti_pyfoma repo")
@@ -316,8 +391,15 @@ def main() -> None:
     pos_out = out_dir / "pos_lexicon.pkl.gz"
     with gzip.open(pos_out, "wb", compresslevel=5) as fh:
         pickle.dump(pos_lex, fh, protocol=pickle.HIGHEST_PROTOCOL)
+    print(f"   Wrote {pos_out} ({len(pos_lex):,} words, {pos_out.stat().st_size / 1_048_576:.2f} MB)", flush=True)
+
+    print("4. Building broken-plural misspelling map...", flush=True)
+    bp_map = build_broken_plural_misspellings(pyfoma_dir, init_id, is_final, trans)
+    bp_out = out_dir / "broken_plurals.pkl.gz"
+    with gzip.open(bp_out, "wb", compresslevel=5) as fh:
+        pickle.dump(bp_map, fh, protocol=pickle.HIGHEST_PROTOCOL)
     print(
-        f"   Wrote {pos_out} ({len(pos_lex):,} words, {pos_out.stat().st_size / 1_048_576:.2f} MB) "
+        f"   Wrote {bp_out} ({len(bp_map):,} mappings, {bp_out.stat().st_size / 1_048_576:.2f} MB) "
         f"in {time.time() - t0:.2f}s",
         flush=True,
     )

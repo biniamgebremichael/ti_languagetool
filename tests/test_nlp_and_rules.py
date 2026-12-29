@@ -29,9 +29,24 @@ def test_dfa_speller_valid_and_invalid(pipeline: TigrinyaPipeline):
     assert pipeline.speller.is_correct("ደማሙ")
     assert pipeline.speller.is_correct("መጻሕፍቲ")
     assert pipeline.speller.is_correct("ወዲውን")
+    # Proclitic + stem + enclitic licensed via DFA (ንዝርግሐ + ዝርግሐን)
+    assert pipeline.speller.is_correct("ንዝርግሐን")
+    assert pipeline.check("ንዝርግሐን።") == []
 
     assert not pipeline.speller.is_correct("ገብረረ")
     assert not pipeline.speller.is_correct("ድሙታት")
+    assert not pipeline.speller.is_correct("ንድሙታትን")
+
+    # Curated + broken-plural + clitic-wrapped suggestions
+    assert pipeline.speller.suggest("ንድሙታትን")[0] == "ንደማሙን"
+    assert pipeline.speller.suggest("ድሙታት")[0] == "ደማሙ"
+    assert pipeline.speller.suggest("መጽሓፍታት")[0] == "መጻሕፍቲ"
+
+    # Reordered (transposed) & missing-character suggestions
+    assert pipeline.speller.suggest("መጻፍሕቲ")[0] == "መጻሕፍቲ"
+    assert pipeline.speller.suggest("ምሕምዳር")[0] == "ምምሕዳር"
+    assert pipeline.speller.suggest("መጽፍ")[0] == "መጽሓፍ"
+    assert "ትግርኛ" in pipeline.speller.suggest("ትግኛ")[:3]
 
     matches = pipeline.check("ገብረረ።")
     sp_matches = [m for m in matches if m.rule_id == "MORFOLOGIK_RULE_TI"]
