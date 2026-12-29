@@ -37,16 +37,27 @@ def test_dfa_speller_valid_and_invalid(pipeline: TigrinyaPipeline):
     assert not pipeline.speller.is_correct("ድሙታት")
     assert not pipeline.speller.is_correct("ንድሙታትን")
 
-    # Curated + broken-plural + clitic-wrapped suggestions
+    # Curated + broken-plural + clitic-wrapped suggestions AND acceptance after replacement
     assert pipeline.speller.suggest("ንድሙታትን")[0] == "ንደማሙን"
+    assert pipeline.speller.is_correct("ንደማሙን")
+    assert pipeline.check("ንደማሙን።") == []
     assert pipeline.speller.suggest("ድሙታት")[0] == "ደማሙ"
     assert pipeline.speller.suggest("መጽሓፍታት")[0] == "መጻሕፍቲ"
+    assert pipeline.speller.is_correct("ንመጻሕፍትን") or pipeline.speller.is_correct("ንመጻሕፍቲ")
+    assert pipeline.speller.is_correct("ንመጻሕፍቲ")
 
     # Reordered (transposed) & missing-character suggestions
     assert pipeline.speller.suggest("መጻፍሕቲ")[0] == "መጻሕፍቲ"
     assert pipeline.speller.suggest("ምሕምዳር")[0] == "ምምሕዳር"
     assert pipeline.speller.suggest("መጽፍ")[0] == "መጽሓፍ"
     assert "ትግርኛ" in pipeline.speller.suggest("ትግኛ")[:3]
+    # Clitic-wrapped transposition: ንዝግርሐን -> ንዝርግሐን must rank #1, and unrelated ignore_words must not pollute
+    sugs_zrg = pipeline.speller.suggest(
+        "ንዝግርሐን",
+        ignore_words={"ንወንጌላት", "ንግስነቱን", "ንባዕሎምውን", "ንንጽጽር", "ንግስናን"},
+    )
+    assert sugs_zrg[0] == "ንዝርግሐን"
+    assert "ንወንጌላት" not in sugs_zrg
 
     matches = pipeline.check("ገብረረ።")
     sp_matches = [m for m in matches if m.rule_id == "MORFOLOGIK_RULE_TI"]

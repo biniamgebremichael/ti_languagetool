@@ -15,9 +15,22 @@ class TigrinyaPipeline:
 
     def __init__(self, data_dir: Path, speller: Optional[TigrinyaDFASpeller] = None, tagger: Optional[TigrinyaTagger] = None):
         self.data_dir = data_dir
-        self.speller = speller or TigrinyaDFASpeller(data_dir / "dfa.pkl.gz")
         self.tagger = tagger or TigrinyaTagger(data_dir / "pos_lexicon.pkl.gz")
+        self.speller = speller or TigrinyaDFASpeller(
+            data_dir / "dfa.pkl.gz",
+            is_nominal_fn=self._is_pure_nominal_for_clitics,
+        )
         self.registry = RuleRegistry(data_dir, self.speller, self.tagger)
+
+    def _is_pure_nominal_for_clitics(self, word: str) -> bool:
+        """True if word is an established non-verbal nominal suitable for ን-/ብ- + word + -ን."""
+        tags = {pos for _, pos in self.tagger.lookup(word)}
+        if not (tags & {"NN", "JJ"}) or ("VB" in tags):
+            return False
+        # Avoid false positives from 0-freq relative verb forms starting with ዝ- unless attested
+        if word.startswith("ዝ") and self.speller.freqs.get(word, 0) < 20:
+            return False
+        return True
 
     def warmup(self) -> None:
         self.speller.ensure_loaded()

@@ -6,12 +6,35 @@ import math
 import pickle
 import time
 from pathlib import Path
-from typing import AbstractSet, Dict, List, Optional, Tuple
+from typing import AbstractSet, Callable, Dict, List, Optional, Set, Tuple
 
 from .geez import ETHIOPIC_WORD_RE, geez_sub_cost, labiovelar_variants, normalize_geez
 
 _PROCLITIC_PREPS = ("ን", "ብ")
 _NOMINAL_ENCLITICS = ("ን", "ውን", "ስ", "ዶ")
+
+
+def _geez_edit_distance(a: str, b: str) -> float:
+    """Weighted Levenshtein distance for comparing short candidate lists (e.g. ignore_words)."""
+    la, lb = len(a), len(b)
+    if abs(la - lb) > 2:
+        return 99.0
+    dp = [[0.0] * (lb + 1) for _ in range(la + 1)]
+    for i in range(1, la + 1):
+        dp[i][0] = i * 0.85
+    for j in range(1, lb + 1):
+        dp[0][j] = j * 0.85
+    for i in range(1, la + 1):
+        for j in range(1, lb + 1):
+            sub = geez_sub_cost(a[i - 1], b[j - 1])
+            dp[i][j] = min(
+                dp[i - 1][j] + 0.85,
+                dp[i][j - 1] + 0.85,
+                dp[i - 1][j - 1] + sub,
+            )
+            if i > 1 and j > 1 and a[i - 1] == b[j - 2] and a[i - 2] == b[j - 1]:
+                dp[i][j] = min(dp[i][j], dp[i - 2][j - 2] + 0.55)
+    return dp[la][lb]
 
 
 def _load_misspelling_file(path: Path) -> Dict[str, List[str]]:
@@ -33,8 +56,9 @@ def _load_misspelling_file(path: Path) -> Dict[str, List[str]]:
 class TigrinyaDFASpeller:
     """Exact O(|w|) DFA lookup + Tigrinya-tuned weighted edit-distance & misspelling-map suggestions."""
 
-    def __init__(self, dfa_path: Path):
+    def __init__(self, dfa_path: Path, is_nominal_fn: Optional[Callable[[str], bool]] = None):
         self.dfa_path = dfa_path
+        self.is_nominal_fn = is_nominal_fn
         self._loaded = False
         self._init_id: int = 0
         self._is_final: List[bool] = []
@@ -42,6 +66,7 @@ class TigrinyaDFASpeller:
         self.freqs: Dict[str, int] = {}
         self.meta: dict = {}
         self.common_misspellings: Dict[str, List[str]] = {}
+        self._curated_targets: Set[str] = set()
         self.load_seconds: float = 0.0
 
     @classmethod
@@ -71,6 +96,7 @@ class TigrinyaDFASpeller:
         inst._trans = trans
         inst.freqs = dict(freqs or {})
         inst.common_misspellings = dict(common_misspellings or {})
+        inst._curated_targets = {s for sugs in inst.common_misspellings.values() for s in sugs if " " not in s}
         inst.meta = {"vocab_size": len(words), "dfa_states": len(is_final)}
         inst._loaded = True
         return inst
@@ -98,6 +124,9 @@ class TigrinyaDFASpeller:
                 self.common_misspellings.update(pickle.load(fh))
         # Human-editable common_misspellings.txt overrides auto-generated entries
         self.common_misspellings.update(_load_misspelling_file(data_dir / "common_misspellings.txt"))
+        self._curated_targets = {
+            s for sugs in self.common_misspellings.values() for s in sugs if " " not in s
+        }
 
         self._loaded = True
         self.load_seconds = round(time.time() - t0, 3)
@@ -114,17 +143,30 @@ class TigrinyaDFASpeller:
         return self._is_final[cur]
 
     def in_dfa_or_clitic(self, word: str) -> bool:
-        """Accept exact DFA match or licensed proclitic+stem+enclitic (e.g. ን+ዝርግሐ+ን)."""
+        """Accept exact DFA match or licensed nominal proclitic+stem+enclitic (e.g. ንዝርግሐን, ንደማሙን)."""
         if self.in_dfa(word):
             return True
-        for pre in _PROCLITIC_PREPS:
-            if not word.startswith(pre):
+        for pre in ("", *_PROCLITIC_PREPS):
+            if pre and not word.startswith(pre):
                 continue
-            for enc in _NOMINAL_ENCLITICS:
-                if not word.endswith(enc):
+            for enc in ("", *_NOMINAL_ENCLITICS):
+                if enc and not word.endswith(enc):
+                    continue
+                if not pre and not enc:
                     continue
                 stem = word[len(pre) : len(word) - len(enc)]
-                if len(stem) >= 2 and self.in_dfa(pre + stem) and self.in_dfa(stem + enc):
+                if len(stem) < 2:
+                    continue
+                if stem in self._curated_targets and self.in_dfa(stem):
+                    return True
+                if pre and enc and self.in_dfa(pre + stem) and self.in_dfa(stem + enc):
+                    return True
+                if (
+                    self.in_dfa(stem)
+                    and self.is_nominal_fn is not None
+                    and self.is_nominal_fn(stem)
+                    and (not enc or self.in_dfa(stem + enc))
+                ):
                     return True
         return False
 
@@ -288,34 +330,43 @@ class TigrinyaDFASpeller:
                 if cand not in candidates or ccost < candidates[cand]:
                     candidates[cand] = ccost
 
-        # 3. Clitic-stripped beam fallback when direct search had few close matches
-        if len(candidates) < 3:
-            for pre in ("", *_PROCLITIC_PREPS):
-                if pre and not norm.startswith(pre):
+        # 3. Clitic-aware DFA suggestions (handles valid pre+stem+enc combinations like ን+ዝርግሐ+ን
+        # where pre+stem and stem+enc are in the DFA but the combined token wasn't materialized).
+        stem_freq_bonus: Dict[str, int] = {}
+        for pre in ("", *_PROCLITIC_PREPS):
+            if pre and not norm.startswith(pre):
+                continue
+            for enc in ("", *_NOMINAL_ENCLITICS):
+                if enc and not norm.endswith(enc):
                     continue
-                for enc in ("", *_NOMINAL_ENCLITICS):
-                    if enc and not norm.endswith(enc):
+                if not pre and not enc:
+                    continue
+                stem = norm[len(pre) : len(norm) - len(enc)]
+                if len(stem) < 3:
+                    continue
+                stem_hits = self._beam_suggest(stem, max_cost=1.0, max_pops=12000, max_cands=12)
+                for sc, scost in stem_hits.items():
+                    wrapped = f"{pre}{sc}{enc}"
+                    if wrapped == w or not self.in_dfa_or_clitic(wrapped):
                         continue
-                    if not pre and not enc:
-                        continue
-                    stem = norm[len(pre) : len(norm) - len(enc)]
-                    if len(stem) < 3:
-                        continue
-                    stem_hits = self._beam_suggest(stem, max_cost=0.95, max_pops=12000, max_cands=8)
-                    for sc, scost in stem_hits.items():
-                        wrapped = f"{pre}{sc}{enc}"
-                        adj = scost + 0.25
-                        if wrapped not in candidates or adj < candidates[wrapped]:
-                            candidates[wrapped] = adj
+                    adj = scost + 0.02
+                    if wrapped not in candidates or adj < candidates[wrapped]:
+                        candidates[wrapped] = adj
+                    sc_freq = self.freqs.get(sc, 0)
+                    if sc_freq > stem_freq_bonus.get(wrapped, 0):
+                        stem_freq_bonus[wrapped] = sc_freq
 
         if ignore_words:
             for uw in ignore_words:
-                if abs(len(uw) - len(w)) <= 1 and uw[:1] == w[:1] and uw not in candidates:
-                    candidates[uw] = 1.25
+                if uw == w or uw in candidates or abs(len(uw) - len(w)) > 2:
+                    continue
+                dist = _geez_edit_distance(w, uw)
+                if dist <= 1.25:
+                    candidates[uw] = dist
 
         def _rank_key(item: Tuple[str, float]) -> Tuple[float, int, int, str]:
             cand, cost = item
-            freq = self.freqs.get(cand, 0)
+            freq = max(self.freqs.get(cand, 0), stem_freq_bonus.get(cand, 0))
             # Curated overrides stay strictly first; frequency breaks & nudges close ties
             if cost < 0.20:
                 score = round(cost, 3)
