@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="ti">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Tigrinya LanguageTool — Playground</title>
+  <style>
+    :root {
+      --bg: #0f172a; --panel: #1e293b; --border: #334155;
+      --text: #f1f5f9; --muted: #94a3b8; --accent: #38bdf8;
+      --err: #ef4444; --warn: #f59e0b; --style: #a855f7;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; font-family: system-ui, "Noto Sans Ethiopic", "Nyala", sans-serif;
+      background: var(--bg); color: var(--text); line-height: 1.6;
+    }
+    header {
+      padding: 1rem 2rem; border-bottom: 1px solid var(--border);
+      display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 1rem;
+    }
+    header h1 { margin: 0; font-size: 1.25rem; }
+    .container { max-width: 1180px; margin: 1.5rem auto; padding: 0 1.25rem; display: grid; grid-template-columns: 2fr 1fr; gap: 1.25rem; }
+    @media (max-width: 900px) { .container { grid-template-columns: 1fr; } }
+    .card { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 1rem 1.25rem; }
+    textarea, input {
+      width: 100%; background: #0b1220; color: var(--text); border: 1px solid var(--border);
+      border-radius: 8px; padding: 0.75rem; font-size: 1rem; font-family: inherit;
+    }
+    textarea { min-height: 170px; resize: vertical; }
+    button {
+      background: var(--accent); color: #082f49; border: none; border-radius: 8px;
+      padding: 0.55rem 1rem; font-weight: 600; cursor: pointer; font-size: 0.9rem;
+    }
+    button.secondary { background: #334155; color: var(--text); }
+    button.small { padding: 0.3rem 0.65rem; font-size: 0.8rem; }
+    .row { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; margin-top: 0.75rem; }
+    .preview {
+      margin-top: 1rem; padding: 0.85rem; background: #0b1220; border: 1px solid var(--border);
+      border-radius: 8px; min-height: 70px; white-space: pre-wrap; font-size: 1.05rem;
+    }
+    .hl-misspelling { border-bottom: 2px wavy var(--err); background: rgba(239, 68, 68, 0.14); cursor: pointer; }
+    .hl-style { border-bottom: 2px dashed var(--style); background: rgba(168, 85, 247, 0.14); cursor: pointer; }
+    .hl-other { border-bottom: 2px solid var(--warn); background: rgba(245, 158, 11, 0.14); cursor: pointer; }
+    .match-card { border-top: 1px solid var(--border); padding: 0.75rem 0; }
+    .match-card:first-child { border-top: none; }
+    .badge { display: inline-block; font-size: 0.72rem; padding: 0.12rem 0.45rem; border-radius: 999px; background: #334155; color: var(--accent); }
+    .sugs { display: flex; gap: 0.4rem; flex-wrap: wrap; margin-top: 0.4rem; }
+    .muted { color: var(--muted); font-size: 0.85rem; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Tigrinya LanguageTool (ትግርኛ)</h1>
+    <div class="muted">LanguageTool <code>/v2/check</code> compatible &middot; <a href="/docs" style="color:var(--accent)">API Docs</a></div>
+  </header>
+
+  <main class="container">
+    <section class="card">
+      <h2 style="margin-top:0;font-size:1.05rem">ጽሑፍ መርምር (Check Text)</h2>
+      <textarea id="inputText">ንሶም ተመሃሮ እዩ ። ገብረረ ሠርሐ ቤት ክርስትያን ኣብ ኣብ ኣስመራ,</textarea>
+      <div class="row">
+        <button onclick="runCheck()">መርምር (Check)</button>
+        <button class="secondary" onclick="loadSample()">Sample Text</button>
+        <span id="statusText" class="muted"></span>
+      </div>
+
+      <div id="preview" class="preview"></div>
+      <div id="matchesList" style="margin-top:1rem"></div>
+    </section>
+
+    <aside class="card">
+      <h2 style="margin-top:0;font-size:1.05rem">Account &amp; Personal Dictionary</h2>
+      <div id="authBox">
+        <input id="email" type="email" placeholder="Email (e.g. user@example.com)" style="margin-bottom:0.5rem" />
+        <input id="password" type="password" placeholder="Password (min 6 chars)" style="margin-bottom:0.5rem" />
+        <div class="row" style="margin-top:0.25rem">
+          <button onclick="authAction('login')">Login</button>
+          <button class="secondary" onclick="authAction('register')">Register</button>
+        </div>
+      </div>
+
+      <div id="userInfo" style="display:none;margin-top:0.5rem">
+        <div class="muted">Signed in as <strong id="userEmail"></strong></div>
+        <div class="muted" style="word-break:break-all;margin-top:0.25rem">API Key: <code id="userApiKey"></code></div>
+        <div class="row">
+          <button class="secondary small" onclick="logout()">Logout</button>
+        </div>
+      </div>
+
+      <hr style="border:none;border-top:1px solid var(--border);margin:1rem 0" />
+      <h3 style="margin:0 0 0.5rem;font-size:0.95rem">Personal Ignore Words</h3>
+      <div class="row" style="margin-top:0">
+        <input id="newWord" placeholder="ቃል ወስኽ..." style="flex:1" />
+        <button class="small" onclick="addPersonalWord()">Add</button>
+      </div>
+      <div id="wordsList" class="sugs" style="margin-top:0.75rem"></div>
+    </aside>
+  </main>
+
+  <script>
+    let token = localStorage.getItem("ti_lt_token") || "";
+    let userEmail = localStorage.getItem("ti_lt_email") || "";
+    let userApiKey = localStorage.getItem("ti_lt_apikey") || "";
+
+    function syncAuthUI() {
+      const loggedIn = Boolean(token);
+      document.getElementById("authBox").style.display = loggedIn ? "none" : "block";
+      document.getElementById("userInfo").style.display = loggedIn ? "block" : "none";
+      if (loggedIn) {
+        document.getElementById("userEmail").textContent = userEmail;
+        document.getElementById("userApiKey").textContent = userApiKey;
+        loadWords();
+      } else {
+        document.getElementById("wordsList").innerHTML = '<span class="muted">Login to manage your personal dictionary.</span>';
+      }
+    }
+
+    async function authAction(kind) {
+      const email = document.getElementById("email").value.trim();
+      const password = document.getElementById("password").value;
+      const res = await fetch(`/v1/auth/${kind}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email, password })
+      });
+      const data = await res.json();
+      if (!res.ok) { alert(data.detail || "Auth failed"); return; }
+      token = data.access_token; userEmail = data.email; userApiKey = data.api_key;
+      localStorage.setItem("ti_lt_token", token);
+      localStorage.setItem("ti_lt_email", userEmail);
+      localStorage.setItem("ti_lt_apikey", userApiKey);
+      syncAuthUI();
+      runCheck();
+    }
+
+    function logout() {
+      token = ""; userEmail = ""; userApiKey = "";
+      localStorage.removeItem("ti_lt_token");
+      localStorage.removeItem("ti_lt_email");
+      localStorage.removeItem("ti_lt_apikey");
+      syncAuthUI();
+      runCheck();
+    }
+
+    async function loadWords() {
+      if (!token) return;
+      const res = await fetch("/v2/words?limit=100", { headers: { Authorization: `Bearer ${token}` } });
+      if (!res.ok) return;
+      const data = await res.json();
+      const el = document.getElementById("wordsList");
+      if (!data.words.length) { el.innerHTML = '<span class="muted">No custom words yet.</span>'; return; }
+      el.innerHTML = data.words.map(w =>
+        `<span class="badge">${escapeHtml(w)} <a href="#" onclick="delWord('${escapeJs(w)}');return false;" style="color:#f87171;text-decoration:none">&times;</a></span>`
+      ).join(" ");
+    }
+
+    async function addPersonalWord(wordArg) {
+      if (!token) { alert("Please login first."); return; }
+      const word = (wordArg || document.getElementById("newWord").value).trim();
+      if (!word) return;
+      await fetch("/v2/words/add", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ word })
+      });
+      if (!wordArg) document.getElementById("newWord").value = "";
+      await loadWords();
+      await runCheck();
+    }
+
+    async function delWord(word) {
+      await fetch("/v2/words/delete", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ word })
+      });
+      await loadWords();
+      await runCheck();
+    }
+
+    function loadSample() {
+      document.getElementById("inputText").value =
+        "ንሶም ተመሃሮ እዩ ። ገብረረ ሠርሐ ቤት ክርስትያን ኣብ ኣብ ኣስመራ, ኩሉን ኵሉን ሓደ እዩ።";
+      runCheck();
+    }
+
+    async function runCheck() {
+      const text = document.getElementById("inputText").value;
+      const headers = { "Content-Type": "application/json" };
+      if (token) headers.Authorization = `Bearer ${token}`;
+      const t0 = performance.now();
+      const res = await fetch("/v2/check", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ text, language: "ti" })
+      });
+      const data = await res.json();
+      const ms = Math.round(performance.now() - t0);
+      document.getElementById("statusText").textContent = `${data.matches.length} issues (${ms} ms)`;
+      renderResult(text, data.matches);
+    }
+
+    function renderResult(text, matches) {
+      const chars = Array.from(text);
+      let out = "";
+      let cursor = 0;
+      const sorted = [...matches].sort((a, b) => a.offset - b.offset);
+      for (const m of sorted) {
+        if (m.offset < cursor) continue;
+        out += escapeHtml(chars.slice(cursor, m.offset).join(""));
+        const span = chars.slice(m.offset, m.offset + m.length).join("");
+        const cls = m.rule.issueType === "misspelling" ? "hl-misspelling" : (m.rule.issueType === "style" ? "hl-style" : "hl-other");
+        out += `<span class="${cls}" title="${escapeHtml(m.message)}">${escapeHtml(span)}</span>`;
+        cursor = m.offset + m.length;
+      }
+      out += escapeHtml(chars.slice(cursor).join(""));
+      document.getElementById("preview").innerHTML = out;
+
+      const listEl = document.getElementById("matchesList");
+      if (!sorted.length) {
+        listEl.innerHTML = '<div class="muted">ምንም ጌጋ ኣይተረኽበን! (No issues found.)</div>';
+        return;
+      }
+      listEl.innerHTML = sorted.map((m, idx) => {
+        const span = chars.slice(m.offset, m.offset + m.length).join("");
+        const sugs = m.replacements.slice(0, 6).map(r =>
+          `<button class="small" onclick="applyFix(${m.offset}, ${m.length}, '${escapeJs(r.value)}')">${escapeHtml(r.value)}</button>`
+        ).join("");
+        const addDictBtn = (token && m.rule.id === "MORFOLOGIK_RULE_TI")
+          ? `<button class="secondary small" onclick="addPersonalWord('${escapeJs(span)}')">+ Add "${escapeHtml(span)}"</button>`
+          : "";
+        return `
+          <div class="match-card">
+            <div><span class="badge">${escapeHtml(m.rule.id)}</span> <strong>${escapeHtml(span)}</strong> &mdash; ${escapeHtml(m.message)}</div>
+            <div class="sugs">${sugs}${addDictBtn}</div>
+          </div>`;
+      }).join("");
+    }
+
+    function applyFix(offset, length, value) {
+      const box = document.getElementById("inputText");
+      const chars = Array.from(box.value);
+      box.value = chars.slice(0, offset).join("") + value + chars.slice(offset + length).join("");
+      runCheck();
+    }
+
+    function escapeHtml(s) {
+      return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    }
+    function escapeJs(s) {
+      return String(s).replace(/\\/g, "\\\\").replace(/'/g, "\\'");
+    }
+
+    syncAuthUI();
+    runCheck();
+  </script>
+</body>
+</html>

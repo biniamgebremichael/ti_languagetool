@@ -1,0 +1,122 @@
+# Declarative Tigrinya Grammar & Style Rules (inspired by LanguageTool grammar.xml)
+rules:
+  - id: TI_BETE_KRSTIAN
+    name: "ቤተ vs ቤት in fixed compounds"
+    category: GRAMMAR
+    category_name: "Grammar"
+    issue_type: grammar
+    message: "ኣብ ከምዚ ዝኣመሰለ ስሙር ቃል '<suggestion>ቤተ</suggestion>' ምጥቃም ይምረጽ።"
+    short_message: "ስሙር ቃል (ቤተ)"
+    pattern:
+      - token_regex: "^(ቤት|በት)$"
+        mark: true
+      - token_regex: "^(መቕደስ|ክርስትያን|መንግስቲ|ጽሕፈት|ንባብ|ትምህርቲ)$"
+    suggestion_template: "ቤተ"
+    examples:
+      wrong: "ኣማኑኤል ቤት ክርስትያን ኤርትራውያን።"
+      fixed: "ኣማኑኤል ቤተ ክርስትያን ኤርትራውያን።"
+
+  - id: TI_NO_NAY_BETWEEN_NOUN
+    name: "Unnecessary 'ናይ' between construct-state nouns"
+    category: STYLE
+    category_name: "Style"
+    issue_type: style
+    default_on: true
+    message: "ኣብ መንጎ ክልተ ስማት 'ናይ' ከይኣተወ '<suggestion>{0} {2}</suggestion>' ምባል ይቐልል።"
+    short_message: "ዘየድሊ 'ናይ'"
+    pattern:
+      - pos: "NN"
+        mark: true
+      - token: "ናይ"
+        mark: true
+      - pos: "NN"
+        mark: true
+    suggestion_template: "{0} {2}"
+    examples:
+      wrong: "ክእለት ናይ ጸሓፋይ"
+      fixed: "ክእለት ጸሓፋይ"
+
+  - id: TI_DOUBLE_CONJUNCTION_WEY
+    name: "Repeated conjunction 'ወይ'"
+    category: GRAMMAR
+    category_name: "Grammar"
+    issue_type: grammar
+    message: "ተደጋጋሚ መላገቢ ቃል '<suggestion>ወይ</suggestion>'።"
+    short_message: "ተደጋጋሚ መላገቢ"
+    pattern:
+      - token: "ወይ"
+        mark: true
+      - token: "ወይ"
+        mark: true
+    suggestion_template: "ወይ"
+    examples:
+      wrong: "ሎሚ ወይ ወይ ጽባሕ።"
+      fixed: "ሎሚ ወይ ጽባሕ።"
+
+  - id: TI_COPULA_PLURAL_MISMATCH_EYU
+    name: "Plural pronoun with singular copula እዩ"
+    category: GRAMMAR
+    category_name: "Grammar"
+    issue_type: grammar
+    message: "ምስ ብዙሕ ክንድ-ስም '{0}' ብዙሕ መግለጺ '<suggestion>እዮም</suggestion>' ወይ '<suggestion>እየን</suggestion>' ተጠቐም።"
+    short_message: "ስምምዕ ቁጽሪ (እዮም/እየን)"
+    pattern:
+      - token_regex: "^(ንሶም|ንሰን|እዚኣቶም|እዚኣተን|እቶም|እተን)$"
+        skip_max: 4
+      - token: "እዩ"
+        mark: true
+    suggestion_template: "እዮም"
+    examples:
+      wrong: "ንሶም ተመሃሮ እዩ።"
+      fixed: "ንሶም ተመሃሮ እዮም።"
+
+  - id: TI_COPULA_FEMININE_MISMATCH
+    name: "Feminine pronoun ንሳ with masculine copula እዩ"
+    category: GRAMMAR
+    category_name: "Grammar"
+    issue_type: grammar
+    message: "ምስ ኣንስታይ ክንድ-ስም 'ንሳ' '<suggestion>እያ</suggestion>' ተጠቐም።"
+    short_message: "ስምምዕ ጾታ (እያ)"
+    pattern:
+      - token: "ንሳ"
+        skip_max: 4
+      - token: "እዩ"
+        mark: true
+    suggestion_template: "እያ"
+    examples:
+      wrong: "ንሳ መምህር እዩ።"
+      fixed: "ንሳ መምህር እያ።"
+
+  - id: TI_COPULA_PLURAL_FEM_MISMATCH
+    name: "Feminine plural pronoun ንሰን with masculine copula እዮም"
+    category: GRAMMAR
+    category_name: "Grammar"
+    issue_type: grammar
+    message: "ምስ ኣንስታይ ብዙሕ 'ንሰን' '<suggestion>እየን</suggestion>' ተጠቐም።"
+    short_message: "ስምምዕ ጾታን ቁጽርን (እየን)"
+    pattern:
+      - token: "ንሰን"
+        skip_max: 4
+      - token: "እዮም"
+        mark: true
+    suggestion_template: "እየን"
+    examples:
+      wrong: "ንሰን መምህራን እዮም።"
+      fixed: "ንሰን መምህራን እየን።"
+
+  - id: TI_SEPARATE_NEGATION_AY
+    name: "Negation particle ኣይ written separately before verb"
+    category: GRAMMAR
+    category_name: "Grammar"
+    issue_type: grammar
+    message: "ኣሉታዊ ቅድመ-ጥብቆ 'ኣይ' ምስ ግሲ ተላጊቡ ክጽሓፍ ኣለዎ: '<suggestion>ኣይ{1}</suggestion>'።"
+    short_message: "ቅድመ-ጥብቆ ኣይ-"
+    pattern:
+      - token: "ኣይ"
+        mark: true
+      - pos: "VB"
+        mark: true
+    suggestion_template: "ኣይ{1}"
+    examples:
+      wrong: "ንሱ ኣይ ገበረን።"
+      fixed: "ንሱ ኣይገበረን።"

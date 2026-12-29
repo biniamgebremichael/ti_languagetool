@@ -1,0 +1,138 @@
+"""Tests for Tigrinya tokenization, DFA speller, POS tagger, and all rule families."""
+
+from pathlib import Path
+
+import pytest
+
+from ti_languagetool.config import settings
+from ti_languagetool.nlp.pipeline import TigrinyaPipeline
+
+DATA_DIR = settings.data_dir
+HAS_SYNCED_DATA = (DATA_DIR / "dfa.pkl.gz").exists() and (DATA_DIR / "pos_lexicon.pkl.gz").exists()
+
+
+@pytest.fixture(scope="module")
+def pipeline() -> TigrinyaPipeline:
+    if not HAS_SYNCED_DATA:
+        pytest.skip("Synced DFA/POS data not present; run scripts/sync_dict.py")
+    p = TigrinyaPipeline(DATA_DIR)
+    p.warmup()
+    return p
+
+
+def _ids(matches):
+    return [m.rule_id for m in matches]
+
+
+def test_dfa_speller_valid_and_invalid(pipeline: TigrinyaPipeline):
+    assert pipeline.speller.is_correct("ገበረ")
+    assert pipeline.speller.is_correct("ደማሙ")
+    assert pipeline.speller.is_correct("መጻሕፍቲ")
+    assert pipeline.speller.is_correct("ወዲውን")
+
+    assert not pipeline.speller.is_correct("ገብረረ")
+    assert not pipeline.speller.is_correct("ድሙታት")
+
+    matches = pipeline.check("ገብረረ።")
+    sp_matches = [m for m in matches if m.rule_id == "MORFOLOGIK_RULE_TI"]
+    assert len(sp_matches) == 1
+    assert "ገበረ" in sp_matches[0].replacements
+    assert sp_matches[0].offset == 0
+    assert sp_matches[0].length == len("ገብረረ")
+
+
+def test_archaic_geez_normalization(pipeline: TigrinyaPipeline):
+    text = "ሠርሐ።"
+    matches = pipeline.check(text)
+    archaic = [m for m in matches if m.rule_id == "TI_ARCHAIC_GEEZ"]
+    assert len(archaic) == 1
+    assert "ሰርሐ" in archaic[0].replacements
+    assert text[archaic[0].offset : archaic[0].offset + archaic[0].length] == "ሠርሐ"
+    # Should not duplicate with MORFOLOGIK_RULE_TI when normalized word is valid
+    assert "MORFOLOGIK_RULE_TI" not in _ids(matches)
+
+
+def test_punctuation_whitespace_and_brackets(pipeline: TigrinyaPipeline):
+    text = "ሰላም  ።ኣስመራ, (ሓደ"
+    matches = pipeline.check(text)
+    ids = _ids(matches)
+    assert "WHITESPACE_RULE" in ids
+    assert "TI_PUNCTUATION_RULE" in ids
+    assert "TI_UNPAIRED_BRACKETS" in ids
+
+    sub_ids = {m.sub_id for m in matches if m.sub_id}
+    assert "SPACE_BEFORE_PUNCT" in sub_ids
+    assert "MISSING_SPACE_AFTER_PUNCT" in sub_ids
+    assert "ASCII_PUNCT_IN_GEEZ" in sub_ids
+
+
+def test_spelling_coherency(pipeline: TigrinyaPipeline):
+    text = "ኩሉ ሰብ ምስ ኵሉ ክሰርሕ ኣለዎ።"
+    matches = pipeline.check(text)
+    coh = [m for m in matches if m.rule_id == "TI_SPELLING_COHERENCY"]
+    assert len(coh) == 1
+    assert text[coh[0].offset : coh[0].offset + coh[0].length] == "ኵሉ"
+    assert coh[0].replacements == ["ኩሉ"]
+
+
+def test_word_repeat_and_reduplicative_exception(pipeline: TigrinyaPipeline):
+    bad = pipeline.check("ኣብ ኣብ ኣስመራ።")
+    assert "TI_WORD_REPEAT_RULE" in _ids(bad)
+
+    ok = pipeline.check("ቀስ ቀስ ኢሉ ከደ።")
+    assert "TI_WORD_REPEAT_RULE" not in _ids(ok)
+
+
+def test_word_boundary_split(pipeline: TigrinyaPipeline):
+    # Protected words must NOT be flagged
+    ok = pipeline.check("ስለምንታይ ስለዚ ከደ።")
+    assert "TI_WORD_BOUNDARY_SPLIT" not in _ids(ok)
+
+    # Wrongly merged ስለ+verb should be flagged
+    bad_text = "ስለገበረ ከደ።"
+    bad = pipeline.check(bad_text)
+    wb = [m for m in bad if m.rule_id == "TI_WORD_BOUNDARY_SPLIT"]
+    assert len(wb) == 1
+    assert wb[0].replacements == ["ስለ ገበረ"]
+
+
+def test_wrong_word_in_context(pipeline: TigrinyaPipeline):
+    text = "ሀደ መዓልቲ መጸ።"
+    matches = pipeline.check(text)
+    ctx_matches = [m for m in matches if m.rule_id == "TI_WRONG_WORD_IN_CONTEXT"]
+    assert len(ctx_matches) == 1
+    assert ctx_matches[0].replacements == ["ሓደ"]
+
+
+def test_yaml_grammar_rules(pipeline: TigrinyaPipeline):
+    m1 = pipeline.check("ቤት ክርስትያን ኣስመራ።")
+    assert "TI_BETE_KRSTIAN" in _ids(m1)
+
+    m2 = pipeline.check("ንሶም ተመሃሮ እዩ።")
+    cop = [m for m in m2 if m.rule_id == "TI_COPULA_PLURAL_MISMATCH_EYU"]
+    assert len(cop) == 1
+    assert cop[0].replacements == ["እዮም"]
+
+    m3 = pipeline.check("ንሳ መምህር እዩ።")
+    assert "TI_COPULA_FEMININE_MISMATCH" in _ids(m3)
+
+    m4 = pipeline.check("ክእለት ናይ ጸሓፋይ ጽቡቕ እዩ።")
+    assert "TI_NO_NAY_BETWEEN_NOUN" in _ids(m4)
+
+    m5 = pipeline.check("ንሱ ኣይ ገበረን።")
+    neg = [m for m in m5 if m.rule_id == "TI_SEPARATE_NEGATION_AY"]
+    assert len(neg) == 1
+    assert neg[0].replacements == ["ኣይገበረን"]
+
+
+def test_rule_filtering_and_ignore_words(pipeline: TigrinyaPipeline):
+    text = "ገብረረ ።"
+    disabled = pipeline.check(text, disabled_rules=["MORFOLOGIK_RULE_TI"])
+    assert "MORFOLOGIK_RULE_TI" not in _ids(disabled)
+    assert "TI_PUNCTUATION_RULE" in _ids(disabled)
+
+    only_sp = pipeline.check(text, enabled_rules=["MORFOLOGIK_RULE_TI"], enabled_only=True)
+    assert _ids(only_sp) == ["MORFOLOGIK_RULE_TI"]
+
+    ignored = pipeline.check("ገብረረ።", ignore_words={"ገብረረ"})
+    assert "MORFOLOGIK_RULE_TI" not in _ids(ignored)

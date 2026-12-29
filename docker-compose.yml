@@ -1,0 +1,41 @@
+services:
+  mysql:
+    image: mysql:8.0
+    container_name: ti_languagetool_mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: "${MYSQL_ROOT_PASSWORD:-rootpass}"
+      MYSQL_DATABASE: "${MYSQL_DATABASE:-languagetool}"
+      MYSQL_USER: "${MYSQL_USER:-languagetool}"
+      MYSQL_PASSWORD: "${MYSQL_PASSWORD:-asda}"
+    ports:
+      - "3306:3306"
+    volumes:
+      - ti_lt_mysqldata:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h localhost -u$${MYSQL_USER:-languagetool} -p$${MYSQL_PASSWORD:-asda} || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: ti_languagetool_api
+    restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy
+    environment:
+      LT_CONFIG_FILE: "/app/languagetool.config"
+      JWT_SECRET: "${JWT_SECRET:-change-me-in-production-use-long-random-string}"
+      DEFAULT_MAX_SUGGESTIONS: "${DEFAULT_MAX_SUGGESTIONS:-10}"
+      CORS_ALLOW_ORIGINS: "${CORS_ALLOW_ORIGINS:-http://localhost:8010}"
+    volumes:
+      - ./languagetool.config:/app/languagetool.config:ro
+    ports:
+      - "8010:8010"
+
+volumes:
+  ti_lt_mysqldata:

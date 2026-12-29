@@ -1,0 +1,12 @@
+# Tigrinya context-sensitive confusables (inspired by LanguageTool wrongWordInContext.txt)
+# Format (tab-separated):
+# word1 \t word2 \t context_regex_for_word1 \t context_regex_for_word2 \t desc1 \t desc2
+# When word1 appears in a sentence matching context_regex_for_word2, suggest word2 (and vice versa).
+ሓደ	ሀደ	(ሰብ|ግዜ|መዓልቲ|ዓመት|ነገር|ካብ|ብ|ን)	(ህድኣት|ምህዳእ)	ቁጽሪ (one)	ምህዳእ
+ዓይኒ	ኣይኒ	(ርኣየ|ብርሃን|ሕማም|ጸሊም|ጽቡቕ)	(ኣበይ|ናበይ|ካበይ)	ናይ ኣካል ክፍሊ (eye)	ኣይኮነን/መሕተቲ
+ሰብ	ሠብ	(ኩሉ|ብዙሕ|ሓደ|ጽቡቕ|ሃገር)	^$	ሰብ (person)	ጥንታዊ ግእዝ ፊደል
+ጸሓይ	ፀሓይ	(ብርሃን|ሙቐት|ወጸት|ዓረበት|መዓልቲ)	^$	ጸሓይ (sun)	ጥንታዊ ግእዝ ፊደል
+ሓቂ	ሀቂ	(ዘረባ|ነገር|ቃል|ምዃኑ|እዩ|ተዛረበ)	^$	ሓቂ (truth)	ግጉይ ኣጸሓሕፋ
+ዓመት	ኣመት	(ሓድሽ|ዝሓለፈ|ዝመጽእ|ቁጽሪ|ዕድመ|ሚእቲ)	(ኣመት|ባርያ)	ዓመት (year)	ኣገልጋሊት
+ሓይሊ	ሀይሊ	(ስራሕ|ኤለክትሪክ|ሰራዊት|ብርቱዕ|ምንጪ)	^$	ሓይሊ (power/force)	ግጉይ ኣጸሓሕፋ
+ቀለም	ቐለም	(ጽሕፈት|ብርዒ|ወረቐት|ጻዕዳ|ጸሊም|ቀይሕ)	^$	ቀለም (ink/color)	ግጉይ ኣጸሓሕፋ

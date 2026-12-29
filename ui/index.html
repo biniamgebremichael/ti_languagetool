@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="ti">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Tigrinya Grammar &amp; Spelling Editor — ti_languagetool</title>
+  <link rel="stylesheet" href="/ui/styles.css" />
+  <!-- Self-contained TinyMCE 5 (no Cloud API key required) -->
+  <script src="https://cdn.jsdelivr.net/npm/tinymce@5.10.9/tinymce.min.js" referrerpolicy="origin"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-badge">ትግርኛ</span>
+      <h1>Tigrinya Spelling &amp; Grammar Editor</h1>
+    </div>
+    <div class="nav-actions">
+      <span id="accountBadge" class="pill">Using default key: test@lomitec.com</span>
+      <button class="btn btn-dark btn-sm" onclick="openDictModal()">Accepted Dictionary (<span id="dictCount">0</span>)</button>
+      <button id="authNavBtn" class="btn btn-primary btn-sm" onclick="openAuthModal()">Log In / Register</button>
+      <button id="logoutBtn" class="btn btn-dark btn-sm" style="display:none" onclick="logoutUser()">Log Out</button>
+      <a href="/docs" class="btn btn-dark btn-sm" style="text-decoration:none">API Docs</a>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <section class="editor-shell">
+      <div class="editor-toolbar-bar">
+        <div class="toolbar-group">
+          <button class="btn btn-primary" onclick="runHtmlCheck(true)">✓ Check Document</button>
+          <button class="btn btn-secondary btn-sm" onclick="loadSampleHtml()">Sample HTML</button>
+          <button class="btn btn-secondary btn-sm" onclick="copyCleanHtml()">Copy Clean HTML</button>
+          <button class="btn btn-secondary btn-sm" onclick="openRawHtmlModal()">Paste Raw HTML</button>
+          <button class="btn btn-secondary btn-sm" onclick="clearEditor()">Clear</button>
+        </div>
+        <div class="toolbar-group">
+          <label class="toggle-label">
+            <input id="autoCheckToggle" type="checkbox" checked />
+            Auto-check while typing/pasting
+          </label>
+        </div>
+      </div>
+
+      <div class="editor-wrap">
+        <textarea id="tiEditor"></textarea>
+      </div>
+
+      <div class="editor-footer">
+        <span id="checkStatus">Ready — paste formatted text from Word, Google Docs, or the web.</span>
+        <span>Endpoint: <code>POST /v2/check/html</code></span>
+      </div>
+    </section>
+
+    <aside class="sidebar">
+      <div class="sidebar-header">
+        <div class="sidebar-title-row">
+          <h2>Suggestions &amp; Grammar</h2>
+          <span id="issueCountPill" class="score-pill">0 issues</span>
+        </div>
+        <div class="tabs">
+          <button class="tab-btn active" data-filter="all" onclick="setFilter('all', this)">All (<span id="cntAll">0</span>)</button>
+          <button class="tab-btn" data-filter="misspelling" onclick="setFilter('misspelling', this)">Spelling (<span id="cntSpell">0</span>)</button>
+          <button class="tab-btn" data-filter="grammar" onclick="setFilter('grammar', this)">Grammar (<span id="cntGram">0</span>)</button>
+          <button class="tab-btn" data-filter="style" onclick="setFilter('style', this)">Style (<span id="cntStyle">0</span>)</button>
+        </div>
+      </div>
+      <div id="issuesList" class="issues-list">
+        <div class="empty-state">Click <strong>✓ Check Document</strong> or paste formatted Tigrinya HTML to inspect errors.</div>
+      </div>
+    </aside>
+  </main>
+
+  <!-- Inline Grammarly-style word popover -->
+  <div id="wordPopover" class="popover"></div>
+
+  <!-- Auth Modal -->
+  <div id="authModal" class="modal-backdrop">
+    <div class="modal">
+      <h3>Account (Personal Dictionary)</h3>
+      <p style="font-size:0.85rem;color:#64748b;margin-top:0">
+        Sign in or create an account to save your own personal accepted dictionary. Without logging in, the editor uses the default credentials (<code>test@lomitec.com</code>).
+      </p>
+      <div class="form-field">
+        <label for="authEmail">Email</label>
+        <input id="authEmail" type="email" placeholder="you@example.com" />
+      </div>
+      <div class="form-field">
+        <label for="authPassword">Password (min 6 chars)</label>
+        <input id="authPassword" type="password" placeholder="••••••••" />
+      </div>
+      <div id="authError" style="color:#ef4444;font-size:0.83rem;margin-bottom:0.6rem"></div>
+      <div class="toolbar-group" style="justify-content:flex-end">
+        <button class="btn btn-secondary btn-sm" onclick="closeModal('authModal')">Cancel</button>
+        <button class="btn btn-secondary btn-sm" onclick="submitAuth('register')">Create Account</button>
+        <button class="btn btn-primary btn-sm" onclick="submitAuth('login')">Log In</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Accepted Dictionary Modal -->
+  <div id="dictModal" class="modal-backdrop">
+    <div class="modal">
+      <h3>Accepted Personal Dictionary</h3>
+      <p style="font-size:0.83rem;color:#64748b;margin-top:0">
+        Active account: <strong id="dictOwnerLabel">test@lomitec.com</strong>
+      </p>
+      <div class="toolbar-group">
+        <input id="dictNewWord" type="text" placeholder="ቃል ወስኽ (Add word)..." style="flex:1;padding:0.45rem 0.65rem;border:1px solid var(--border);border-radius:8px" />
+        <button class="btn btn-primary btn-sm" onclick="addWordFromModal()">Add</button>
+      </div>
+      <div id="dictWordsContainer" class="dict-word-list"></div>
+      <div class="toolbar-group" style="justify-content:flex-end;margin-top:1rem">
+        <button class="btn btn-secondary btn-sm" onclick="closeModal('dictModal')">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Paste Raw HTML Modal -->
+  <div id="rawHtmlModal" class="modal-backdrop">
+    <div class="modal">
+      <h3>Paste Raw HTML Document</h3>
+      <div class="form-field">
+        <textarea id="rawHtmlInput" rows="8" placeholder="<h3>ኣስመራ</h3><p>...</p>"></textarea>
+      </div>
+      <div class="toolbar-group" style="justify-content:flex-end">
+        <button class="btn btn-secondary btn-sm" onclick="closeModal('rawHtmlModal')">Cancel</button>
+        <button class="btn btn-primary btn-sm" onclick="applyRawHtml()">Load &amp; Check HTML</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/ui/config.js"></script>
+  <script src="/ui/app.js"></script>
+</body>
+</html>

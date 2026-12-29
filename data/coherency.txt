@@ -1,0 +1,18 @@
+# Tigrinya document-level spelling coherency groups (one group per line, comma-separated).
+# Flagged when two or more variants from the same group appear in the same document.
+ኩሉ,ኵሉ
+ኩሎም,ኵሎም
+ኩለን,ኵለን
+ኩላቶም,ኵላቶም
+ሕጂ,ሕዚ
+ክሳብ,ክሳዕ,ስጋዕ
+ጎይታ,ጐይታ
+ቆልዓ,ቈልዓ
+ቆልዑ,ቈልዑ
+ምዃኑ,ምኾኑ
+ጥራይ,ጥራሕ
+እንተኾነ,እንተዀነ
+ብዙሕ,ብዙኅ
+ጸሓይ,ፀሓይ
+ሰርሐ,ሠርሐ
+ስራሕ,ሥራሕ
