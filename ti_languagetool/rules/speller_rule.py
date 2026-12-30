@@ -105,7 +105,7 @@ class TigrinyaSpellerRule(BaseRule):
                     )
                 )
 
-                if use_reranker and len(cands_with_costs) >= 2:
+                if use_reranker and (len(cands_with_costs) >= 1 or len(w) >= 2):
                     left_ctx = sent.text[: tok.start - sent.start]
                     right_ctx = sent.text[tok.end - sent.start :]
                     pending_rerank.append(
@@ -115,12 +115,17 @@ class TigrinyaSpellerRule(BaseRule):
                                 left_context=left_ctx,
                                 right_context=right_ctx,
                                 candidates=cands_with_costs,
+                                target_word=w,
                             ),
                         )
                     )
 
         if pending_rerank and self.reranker:
-            reranked = self.reranker.rerank_batch([q for _, q in pending_rerank])
+            reranked = self.reranker.rerank_batch(
+                [q for _, q in pending_rerank],
+                is_valid_word=lambda cand: self.speller.is_correct(cand, ignore_words=ctx.ignore_words),
+                mask_top_k=10,
+            )
             if reranked:
                 self.last_rerank_used = True
                 for (match_idx, _), new_sugs in zip(pending_rerank, reranked):

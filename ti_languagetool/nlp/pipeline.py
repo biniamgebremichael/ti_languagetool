@@ -91,5 +91,4 @@ class TigrinyaPipeline:
 
     @property
     def last_context_rerank_used(self) -> bool:
-        speller_rule = self.registry.rules[0] if self.registry.rules else None
-        return bool(getattr(speller_rule, "last_rerank_used", False))
+        return any(bool(getattr(r, "last_rerank_used", False)) for r in self.registry.rules)

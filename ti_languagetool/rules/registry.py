@@ -7,6 +7,7 @@ from ..nlp.reranker import TiRoBERTaReranker
 from ..nlp.speller import TigrinyaDFASpeller
 from ..nlp.tagger import TigrinyaTagger
 from .base import BaseRule
+from .context_confusion_rule import ContextConfusionRule
 from .context_rule import WrongWordInContextRule
 from .contraction_rule import ApostropheContractionRule
 from .grammar_rule import load_yaml_grammar_rules
@@ -27,6 +28,7 @@ class RuleRegistry:
     ):
         self.rules: List[BaseRule] = [
             TigrinyaSpellerRule(speller, reranker=reranker),
+            ContextConfusionRule(speller, reranker=reranker),
             ApostropheContractionRule(speller),
             ArchaicGeezRule(speller),
             MultipleWhitespaceRule(),

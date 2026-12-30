@@ -59,6 +59,7 @@ class RankItem(BaseModel):
     right_context: str = ""
     candidates: List[Union[str, CandidateInput]] = Field(default_factory=list)
     edit_cost_weight: Optional[float] = Field(default=None, ge=0.0)
+    mask_top_k: int = Field(default=0, ge=0, le=20)
 
 
 class RankRequest(BaseModel):
@@ -72,8 +73,14 @@ class RankedCandidate(BaseModel):
     combined_score: float
 
 
+class MaskCandidate(BaseModel):
+    word: str
+    mlm_score: float
+
+
 class RankItemResult(BaseModel):
     suggestions: List[RankedCandidate]
+    mask_predictions: List[MaskCandidate] = Field(default_factory=list)
 
 
 class RankResponse(BaseModel):
@@ -149,6 +156,39 @@ def _score_masked_sequences(
     return log_probs_out
 
 
+def _predict_mask_top_k(left_ids: List[int], right_ids: List[int], top_k: int) -> List[MaskCandidate]:
+    """Predict top_k single-token fill-mask candidates in one forward pass."""
+    if top_k <= 0:
+        return []
+    tokenizer = state["tokenizer"]
+    model = state["model"]
+    max_content_tokens = state["max_content_tokens"]
+
+    t_left, t_right = _trim_contexts(left_ids, 1, right_ids, max_content_tokens)
+    seq = [tokenizer.bos_token_id] + t_left + [tokenizer.mask_token_id] + t_right + [tokenizer.eos_token_id]
+    mask_pos = 1 + len(t_left)
+
+    with torch.inference_mode():
+        input_ids = torch.tensor([seq], dtype=torch.long, device=DEVICE)
+        logits = model(input_ids=input_ids).logits
+        log_probs = F.log_softmax(logits[0, mask_pos], dim=-1)
+        top = torch.topk(log_probs, k=min(top_k * 3, log_probs.shape[-1]))
+
+    preds: List[MaskCandidate] = []
+    seen = set()
+    for lp, tok_id in zip(top.values.tolist(), top.indices.tolist()):
+        word = tokenizer.decode([tok_id]).strip()
+        if not word or any(ch.isspace() for ch in word) or word in seen:
+            continue
+        if not all(0x1200 <= ord(ch) <= 0x135A for ch in word):
+            continue
+        seen.add(word)
+        preds.append(MaskCandidate(word=word, mlm_score=round(float(lp), 6)))
+        if len(preds) >= top_k:
+            break
+    return preds
+
+
 def _rank_item(item: RankItem) -> RankItemResult:
     tokenizer = state["tokenizer"]
     max_content_tokens = state["max_content_tokens"]
@@ -158,13 +198,15 @@ def _rank_item(item: RankItem) -> RankItemResult:
         c if isinstance(c, CandidateInput) else CandidateInput(word=c)
         for c in item.candidates
     ]
-    if not normalized:
-        return RankItemResult(suggestions=[])
 
     left_stripped = item.left_context.rstrip()
     right_stripped = item.right_context.lstrip()
     left_ids = tokenizer.encode(left_stripped, add_special_tokens=False) if left_stripped else []
     right_ids = tokenizer.encode(" " + right_stripped, add_special_tokens=False) if right_stripped else []
+
+    mask_preds = _predict_mask_top_k(left_ids, right_ids, item.mask_top_k) if item.mask_top_k > 0 else []
+    if not normalized:
+        return RankItemResult(suggestions=[], mask_predictions=mask_preds)
 
     bos_id = tokenizer.bos_token_id
     eos_id = tokenizer.eos_token_id
@@ -217,7 +259,7 @@ def _rank_item(item: RankItem) -> RankItemResult:
         )
 
     ranked.sort(key=lambda r: r.combined_score, reverse=True)
-    return RankItemResult(suggestions=ranked)
+    return RankItemResult(suggestions=ranked, mask_predictions=mask_preds)
 
 
 @app.get("/health")

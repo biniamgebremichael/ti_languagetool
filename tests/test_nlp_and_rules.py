@@ -285,3 +285,66 @@ def test_tiroberta_reranker_and_fallback():
     pipe_down = TigrinyaPipeline(settings.data_dir, speller=speller, tagger=tagger, reranker=down_reranker)
     fallback_m = pipe_down.check("ሓደ ሰብኣይ ፋርስ ይጋልብ ኣሎ።")
     assert [m for m in fallback_m if m.rule_id == "MORFOLOGIK_RULE_TI"][0].replacements[0] == "ፋራስ"
+
+
+def test_tiroberta_mask_candidates_and_real_word_confusion():
+    import json
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        results = []
+        for item in body["items"]:
+            # Case A: misspelled ሕርትር -> DFA doesn't have ኤርትራ, but mask_predictions suggests it!
+            if any(c["word"] == "ሕርር" for c in item["candidates"]):
+                results.append(
+                    {
+                        "suggestions": [
+                            {"word": "ሕርር", "mlm_score": -9.5, "edit_cost": 0.85, "combined_score": -10.775},
+                        ],
+                        "mask_predictions": [
+                            {"word": "ኤርትራ", "mlm_score": -0.4},
+                            {"word": "ኢትዮጵያ", "mlm_score": -1.8},  # far edit distance -> filtered out!
+                        ],
+                    }
+                )
+            # Case B: misplaced valid word ፋራስ -> ፈረስ wins decisively in context
+            elif any(c["word"] == "ፋራስ" for c in item["candidates"]):
+                results.append(
+                    {
+                        "suggestions": [
+                            {"word": "ፈረስ", "mlm_score": -0.8, "edit_cost": 0.4, "combined_score": -1.4},
+                            {"word": "ፋራስ", "mlm_score": -8.2, "edit_cost": 0.0, "combined_score": -8.2},
+                        ],
+                        "mask_predictions": [],
+                    }
+                )
+            else:
+                results.append({"suggestions": [], "mask_predictions": []})
+        return httpx.Response(200, json={"model": "fgaim/tiroberta-base", "device": "cpu", "results": results})
+
+    speller = TigrinyaDFASpeller.from_words(
+        ["ከተማ", "ኣስመራ", "ኣብ", "ሃገረ", "ኤርትራ", "ኢትዮጵያ", "ትርከብ", "ሕርር", "ሓደ", "ሰብኣይ", "ፋራስ", "ፈረስ", "ይጋልብ", "ኣሎ"],
+        freqs={"ሕርር": 100, "ኤርትራ": 5000, "ፋራስ": 200, "ፈረስ": 500},
+    )
+    tagger = TigrinyaTagger.from_dict({})
+    reranker = TiRoBERTaReranker(
+        "http://tiroberta-api:8000",
+        client=httpx.Client(base_url="http://tiroberta-api:8000", transport=httpx.MockTransport(handler)),
+    )
+    pipe = TigrinyaPipeline(settings.data_dir, speller=speller, tagger=tagger, reranker=reranker)
+
+    # 1. Misspelled ሕርትር gets ኤርትራ from LLM mask_predictions (#1), while distant ኢትዮጵያ is excluded
+    m_spell = pipe.check("ከተማ ኣስመራ ኣብ ሃገረ ሕርትር ትርከብ።")
+    sp_hits = [m for m in m_spell if m.rule_id == "MORFOLOGIK_RULE_TI"]
+    assert len(sp_hits) == 1
+    assert sp_hits[0].replacements[0] == "ኤርትራ"
+    assert "ኢትዮጵያ" not in sp_hits[0].replacements
+
+    # 2. Misplaced valid word ፋራስ flagged by TI_CONTEXT_CONFUSION when use_context=True, silent when False
+    m_ctx = pipe.check("ሓደ ሰብኣይ ፋራስ ይጋልብ ኣሎ።", use_context=True)
+    ctx_hits = [m for m in m_ctx if m.rule_id == "TI_CONTEXT_CONFUSION"]
+    assert len(ctx_hits) == 1
+    assert ctx_hits[0].replacements[0] == "ፈረስ"
+
+    m_no_ctx = pipe.check("ሓደ ሰብኣይ ፋራስ ይጋልብ ኣሎ።", use_context=False)
+    assert "TI_CONTEXT_CONFUSION" not in [m.rule_id for m in m_no_ctx]
