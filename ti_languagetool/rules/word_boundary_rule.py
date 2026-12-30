@@ -1,7 +1,7 @@
 """Word boundary & wrongly merged preposition+word split rules (adapted from ti_pyfoma)."""
 
 import re
-from typing import List, Set
+from typing import List, Optional, Sequence, Set, Tuple
 
 from ..nlp.geez import normalize_geez
 from ..nlp.speller import TigrinyaDFASpeller
@@ -26,6 +26,30 @@ _NON_SPLITTABLE: Set[str] = {
 }
 
 
+def find_boundary_split(
+    word: str,
+    word_tags: Sequence[str],
+    speller: TigrinyaDFASpeller,
+    tagger: TigrinyaTagger,
+) -> Optional[Tuple[str, str]]:
+    """Return (prefix, rest) when `word` is a wrongly merged preposition/conjunction + valid word."""
+    if not word or word in _NON_SPLITTABLE:
+        return None
+    m = _MERGED_PREP_RE.match(word)
+    if not m:
+        return None
+    pre, rest = m.group(1), m.group(2)
+    if len(rest) <= 2:
+        return None
+    if not speller.in_dfa_or_clitic(rest):
+        return None
+    rest_tags = {pos for _, pos in tagger.lookup(normalize_geez(rest))}
+    is_verb_split = any(t.startswith("V") for t in rest_tags) or any(t.startswith("V") for t in word_tags)
+    if (is_verb_split and len(rest) > 2) or (len(rest) > 3 and rest_tags and not speller.in_dfa_or_clitic(word)):
+        return pre, rest
+    return None
+
+
 class WordBoundaryRule(BaseRule):
     """Detects wrongly merged preposition/conjunction + word tokens (e.g. ስለ+verb/noun)."""
 
@@ -44,35 +68,25 @@ class WordBoundaryRule(BaseRule):
         for sent in ctx.sentences:
             for tok in sent.words:
                 w = tok.text
-                if not tok.is_ethiopic_word or w in _NON_SPLITTABLE or w in ctx.ignore_words:
+                if not tok.is_ethiopic_word or w in ctx.ignore_words:
                     continue
-                m = _MERGED_PREP_RE.match(w)
-                if not m:
+                split = find_boundary_split(w, tok.pos_tags, self.speller, self.tagger)
+                if split is None:
                     continue
-                pre, rest = m.group(1), m.group(2)
-                if len(rest) <= 2:
-                    continue
-                # If rest is a valid word and either rest is a verb or len(rest) > 3 with valid POS,
-                # flag when the merged token isn't an established single closed-class word.
-                if not self.speller.in_dfa_or_clitic(rest):
-                    continue
-                rest_tags = {pos for _, pos in self.tagger.lookup(normalize_geez(rest))}
-                word_tags = {pos for _, pos in tok.readings}
-                is_verb_split = any(t.startswith("V") for t in rest_tags) or any(t.startswith("V") for t in word_tags)
-                if (is_verb_split and len(rest) > 2) or (len(rest) > 3 and rest_tags and not self.speller.in_dfa_or_clitic(w)):
-                    suggestion = f"{pre} {rest}"
-                    matches.append(
-                        RuleMatch(
-                            rule_id=self.rule_id,
-                            rule_description=self.description,
-                            category_id=self.category_id,
-                            category_name=self.category_name,
-                            issue_type=self.issue_type,
-                            message=f"'{pre}' ምስ '{rest}' ተፈላልዩ ክጽሓፍ ይግባእ: '<suggestion>{suggestion}</suggestion>'።",
-                            short_message="ዝተጣበቑ ቃላት ምፍላይ",
-                            offset=tok.start,
-                            length=tok.end - tok.start,
-                            replacements=[suggestion],
-                        )
+                pre, rest = split
+                suggestion = f"{pre} {rest}"
+                matches.append(
+                    RuleMatch(
+                        rule_id=self.rule_id,
+                        rule_description=self.description,
+                        category_id=self.category_id,
+                        category_name=self.category_name,
+                        issue_type=self.issue_type,
+                        message=f"'{pre}' ምስ '{rest}' ተፈላልዩ ክጽሓፍ ይግባእ: '{suggestion}'።",
+                        short_message="ዝተጣበቑ ቃላት ምፍላይ",
+                        offset=tok.start,
+                        length=tok.end - tok.start,
+                        replacements=[suggestion],
                     )
+                )
         return matches

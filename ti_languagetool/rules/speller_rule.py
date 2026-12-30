@@ -6,7 +6,9 @@ from ..nlp.clitics import ALLOWED_ENCLITICS, FULL_TO_ELIDED_PARTICLE, SPLIT_CONT
 from ..nlp.geez import ETHIOPIC_WORD_RE, has_archaic_geez, normalize_geez
 from ..nlp.reranker import RerankQuery, TiRoBERTaReranker
 from ..nlp.speller import TigrinyaDFASpeller
+from ..nlp.tagger import TigrinyaTagger
 from .base import BaseRule, RuleContext, RuleMatch
+from .word_boundary_rule import find_boundary_split
 
 
 class TigrinyaSpellerRule(BaseRule):
@@ -16,9 +18,15 @@ class TigrinyaSpellerRule(BaseRule):
     category_name = "Possible Typo"
     issue_type = "misspelling"
 
-    def __init__(self, speller: TigrinyaDFASpeller, reranker: Optional[TiRoBERTaReranker] = None):
+    def __init__(
+        self,
+        speller: TigrinyaDFASpeller,
+        reranker: Optional[TiRoBERTaReranker] = None,
+        tagger: Optional[TigrinyaTagger] = None,
+    ):
         self.speller = speller
         self.reranker = reranker
+        self.tagger = tagger
         self.last_rerank_used: bool = False
 
     def check(self, ctx: RuleContext) -> List[RuleMatch]:
@@ -76,6 +84,14 @@ class TigrinyaSpellerRule(BaseRule):
                         continue
 
                 if self.speller.in_dfa_or_clitic(w):
+                    continue
+
+                # Wrongly merged preposition+word tokens (e.g. ስለዝስመዓኒ) are handled by TI_WORD_BOUNDARY_SPLIT
+                if (
+                    not tok.has_apostrophe
+                    and self.tagger is not None
+                    and find_boundary_split(w, tok.pos_tags, self.speller, self.tagger) is not None
+                ):
                     continue
 
                 # If archaic Ge'ez variant normalizes to a valid word, let the dedicated

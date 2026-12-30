@@ -128,13 +128,18 @@ def test_word_boundary_split(pipeline: TigrinyaPipeline):
     ok = pipeline.check("ስለምንታይ ስለዚ ካብኣቶም ናብራኦምን ከደ።")
     assert "TI_WORD_BOUNDARY_SPLIT" not in _ids(ok)
 
-    # Wrongly merged ስለ+verb and ካብ+noun should be flagged
+    # Wrongly merged ስለ+verb and ካብ+noun should be flagged ONCE each (no duplicate speller card)
     bad_text = "ስለገበረ ካብፖለቲካ ከደ።"
     bad = pipeline.check(bad_text)
-    wb = [m for m in bad if m.rule_id == "TI_WORD_BOUNDARY_SPLIT"]
-    assert len(wb) == 2
-    assert wb[0].replacements == ["ስለ ገበረ"]
-    assert wb[1].replacements == ["ካብ ፖለቲካ"]
+    assert _ids(bad) == ["TI_WORD_BOUNDARY_SPLIT", "TI_WORD_BOUNDARY_SPLIT"]
+    assert bad[0].replacements == ["ስለ ገበረ"]
+    assert bad[1].replacements == ["ካብ ፖለቲካ"]
+    assert "<suggestion>" not in bad[0].message
+
+    # Regression for ስለዝስመዓኒ (single TI_WORD_BOUNDARY_SPLIT card, no duplicate MORFOLOGIK_RULE_TI)
+    slez = pipeline.check("ስለዝስመዓኒ።")
+    assert _ids(slez) == ["TI_WORD_BOUNDARY_SPLIT"]
+    assert slez[0].replacements == ["ስለ ዝስመዓኒ"]
 
 
 def test_wrong_word_in_context(pipeline: TigrinyaPipeline):

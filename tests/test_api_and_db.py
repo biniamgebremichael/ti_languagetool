@@ -291,13 +291,20 @@ def test_html_check_endpoint_and_ui_routes(client: TestClient):
     assert "ተስፋምሕረት" not in body["words"]
     assert "ገብረረ" in body["words"]
 
-    # UI routes served cleanly and expose context-aware toggle (default checked)
+    # UI routes served cleanly and expose context-aware toggle, busy overlay, and auto-check controls
     ui_html = client.get("/")
     assert ui_html.status_code == 200
     assert 'id="contextCheckToggle" type="checkbox" checked' in ui_html.text
+    assert 'id="autoCheckToggle" type="checkbox" checked' in ui_html.text
+    assert 'id="editorBusyOverlay"' in ui_html.text
     assert client.get("/ui/config.js").status_code == 200
-    assert client.get("/ui/app.js").status_code == 200
-    assert client.get("/ui/styles.css").status_code == 200
+    app_js = client.get("/ui/app.js")
+    assert app_js.status_code == 200
+    assert "initAutoCheckToggle" in app_js.text
+    assert "setBusy(" in app_js.text
+    styles_css = client.get("/ui/styles.css")
+    assert styles_css.status_code == 200
+    assert ".busy-overlay" in styles_css.text
 
     # Verify useContext flag on /v2/check/html
     res_no_ctx = client.post(

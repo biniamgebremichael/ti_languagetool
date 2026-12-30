@@ -84,6 +84,12 @@ body {
   transition: background 0.15s, border-color 0.15s;
 }
 
+.btn:disabled,
+button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
 .btn-primary {
   background: var(--primary);
   color: #ffffff;
@@ -154,7 +160,53 @@ body {
 }
 
 .editor-wrap {
+  position: relative;
   padding: 0.75rem;
+}
+
+.busy-overlay {
+  position: absolute;
+  inset: 0.75rem;
+  z-index: 50;
+  background: rgba(248, 250, 252, 0.82);
+  backdrop-filter: blur(1px);
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: wait;
+}
+
+.busy-overlay[hidden] {
+  display: none;
+}
+
+.busy-card {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.65rem;
+  padding: 0.7rem 1.1rem;
+  border-radius: 10px;
+  background: #ffffff;
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow);
+  color: var(--text);
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+
+.busy-spinner {
+  width: 18px;
+  height: 18px;
+  border: 2.5px solid #cbd5e1;
+  border-top-color: var(--primary);
+  border-radius: 50%;
+  animation: ti-spin 0.75s linear infinite;
+  flex-shrink: 0;
+}
+
+@keyframes ti-spin {
+  to { transform: rotate(360deg); }
 }
 
 .fallback-editor {

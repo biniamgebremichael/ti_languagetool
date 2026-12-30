@@ -16,7 +16,12 @@
     filter: "all",
     activeMatchId: null,
     debounceTimer: null,
+    busyTimer: null,
+    isBusy: false,
     isApplyingDom: false,
+    requestSeq: 0,
+    abortController: null,
+    lastCheckWasManual: false,
     user: loadSavedAuth()
   };
 
@@ -92,9 +97,8 @@
     return "";
   }
 
-  function unwrapMarksInRoot(root) {
-    const spans = root.querySelectorAll("span.ti-lt-mark");
-    spans.forEach((sp) => {
+  function unwrapSpans(spans, root) {
+    Array.from(spans).forEach((sp) => {
       const parent = sp.parentNode;
       if (!parent) return;
       while (sp.firstChild) {
@@ -102,7 +106,60 @@
       }
       parent.removeChild(sp);
     });
-    root.normalize();
+    if (root) root.normalize();
+  }
+
+  function unwrapMarksInRoot(root) {
+    unwrapSpans(root.querySelectorAll("span.ti-lt-mark"), root);
+  }
+
+  function isAutoCheckEnabled() {
+    const toggle = document.getElementById("autoCheckToggle");
+    return Boolean(toggle && toggle.checked);
+  }
+
+  function setEditorMode(mode) {
+    if (state.editor) {
+      if (state.editor.mode && typeof state.editor.mode.set === "function") {
+        state.editor.mode.set(mode);
+      } else if (typeof state.editor.setMode === "function") {
+        state.editor.setMode(mode);
+      }
+    } else if (state.fallbackEl) {
+      state.fallbackEl.contentEditable = mode === "readonly" ? "false" : "true";
+    }
+  }
+
+  function setActionControlsDisabled(disabled) {
+    document
+      .querySelectorAll('[data-check-lock="1"], .sug-chip, .dict-chip')
+      .forEach((el) => {
+        el.disabled = disabled;
+      });
+  }
+
+  function setBusy(busy, message) {
+    clearTimeout(state.busyTimer);
+    state.busyTimer = null;
+    const overlay = document.getElementById("editorBusyOverlay");
+    const overlayText = document.getElementById("busyOverlayText");
+
+    if (busy) {
+      state.isBusy = true;
+      setEditorMode("readonly");
+      setActionControlsDisabled(true);
+      if (overlay) {
+        if (overlayText) overlayText.textContent = message || "Checking document... please wait";
+        state.busyTimer = setTimeout(() => {
+          if (state.isBusy && overlay) overlay.hidden = false;
+        }, 1000);
+      }
+    } else {
+      state.isBusy = false;
+      if (overlay) overlay.hidden = true;
+      setEditorMode("design");
+      setActionControlsDisabled(false);
+    }
   }
 
   function setCleanHtml(html) {
@@ -137,9 +194,8 @@
   }
 
   function scheduleAutoCheck() {
-    if (state.isApplyingDom) return;
-    const toggle = document.getElementById("autoCheckToggle");
-    if (!toggle || !toggle.checked) return;
+    if (state.isApplyingDom || state.isBusy) return;
+    if (!isAutoCheckEnabled()) return;
     clearTimeout(state.debounceTimer);
     state.debounceTimer = setTimeout(() => runHtmlCheck(false), 750);
   }
@@ -165,32 +221,49 @@
   }
 
   async function runHtmlCheck(manual) {
+    if (!manual && !isAutoCheckEnabled()) return;
+    if (state.isBusy) return;
+
+    clearTimeout(state.debounceTimer);
     hidePopover();
-    const html = getCleanHtml();
+    const sentHtml = getCleanHtml();
     const statusEl = document.getElementById("checkStatus");
-    if (!html || !html.replace(/<[^>]*>/g, "").trim()) {
+    if (!sentHtml || !sentHtml.replace(/<[^>]*>/g, "").trim()) {
       state.matches = [];
       renderSidebar();
       statusEl.textContent = "Document is empty.";
       return;
     }
 
+    if (state.abortController) {
+      state.abortController.abort();
+    }
+    const controller = new AbortController();
+    state.abortController = controller;
+    state.lastCheckWasManual = Boolean(manual);
+    const mySeq = ++state.requestSeq;
+
     const useContext = isContextEnabled();
     const t0 = performance.now();
     statusEl.textContent = "Checking Tigrinya spelling & grammar...";
+    setBusy(true, "Checking Tigrinya spelling & grammar...");
 
     try {
       const res = await fetch(`${cfg.apiBase}/v2/check/html`, {
         method: "POST",
+        signal: controller.signal,
         headers: authHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({
-          html,
+          html: sentHtml,
           language: cfg.defaultLanguage,
           annotate: true,
           useContext,
           ...authPayloadFields()
         })
       });
+
+      if (mySeq !== state.requestSeq) return;
+      if (!manual && !isAutoCheckEnabled()) return;
 
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
@@ -199,16 +272,16 @@
       }
 
       const data = await res.json();
+      if (mySeq !== state.requestSeq) return;
+      if (getCleanHtml() !== sentHtml) return;
+
       state.matches = data.matches || [];
       state.plainText = data.plainText || "";
+      state.activeMatchId = null;
       updateContextBadge(Boolean(data.contextAware), useContext);
 
-      // In manual mode or when editor is not focused, apply inline underlines immediately
-      const editorHasFocus = state.editor ? state.editor.hasFocus() : document.activeElement === state.fallbackEl;
-      if (data.annotatedHtml != null && (manual || !editorHasFocus)) {
-        setAnnotatedHtml(data.annotatedHtml);
-      } else if (data.annotatedHtml != null) {
-        // Auto-check while typing: apply annotations cleanly unless cursor is mid-word
+      if (data.annotatedHtml != null) {
+        setBusy(false);
         setAnnotatedHtml(data.annotatedHtml);
       }
 
@@ -216,7 +289,16 @@
       const ms = Math.round(performance.now() - t0);
       statusEl.textContent = `Checked in ${ms} ms — ${state.matches.length} issue(s) found.`;
     } catch (e) {
+      if (e && e.name === "AbortError") {
+        statusEl.textContent = "Check cancelled.";
+        return;
+      }
       statusEl.textContent = `Network error: ${e.message}`;
+    } finally {
+      if (state.abortController === controller) {
+        state.abortController = null;
+      }
+      if (state.isBusy) setBusy(false);
     }
   }
 
@@ -227,10 +309,28 @@
     return "grammar";
   }
 
+  function getMatchWord(m, idx, chars) {
+    const body = getEditorBody();
+    if (body) {
+      const spans = body.querySelectorAll(`span.ti-lt-mark[data-match-id="${idx}"]`);
+      if (spans.length) {
+        return Array.from(spans)
+          .map((s) => s.textContent || "")
+          .join("");
+      }
+    }
+    const list = chars || Array.from(state.plainText || "");
+    return list.slice(m.offset, m.offset + m.length).join("");
+  }
+
   function renderSidebar() {
-    const counts = { all: state.matches.length, misspelling: 0, grammar: 0, style: 0 };
-    state.matches.forEach((m) => {
-      counts[classifyMatch(m)] += 1;
+    const activeMatches = state.matches
+      .map((m, idx) => ({ m, idx, kind: classifyMatch(m) }))
+      .filter((x) => !x.m._dismissed);
+
+    const counts = { all: activeMatches.length, misspelling: 0, grammar: 0, style: 0 };
+    activeMatches.forEach((x) => {
+      counts[x.kind] += 1;
     });
 
     document.getElementById("cntAll").textContent = counts.all;
@@ -241,12 +341,10 @@
       counts.all === 1 ? "1 issue" : `${counts.all} issues`;
 
     const listEl = document.getElementById("issuesList");
-    const visible = state.matches
-      .map((m, idx) => ({ m, idx, kind: classifyMatch(m) }))
-      .filter((x) => state.filter === "all" || x.kind === state.filter);
+    const visible = activeMatches.filter((x) => state.filter === "all" || x.kind === state.filter);
 
     if (!visible.length) {
-      listEl.innerHTML = state.matches.length
+      listEl.innerHTML = activeMatches.length
         ? `<div class="empty-state">No issues in this category.</div>`
         : `<div class="empty-state">ምንም ጌጋ ኣይተረኽበን! (No issues found.)</div>`;
       return;
@@ -255,7 +353,7 @@
     const chars = Array.from(state.plainText);
     listEl.innerHTML = visible
       .map(({ m, idx, kind }) => {
-        const spanText = chars.slice(m.offset, m.offset + m.length).join("") || "(space)";
+        const spanText = getMatchWord(m, idx, chars) || "(space)";
         const sugs = (m.replacements || [])
           .slice(0, 6)
           .map(
@@ -301,61 +399,107 @@
   }
 
   function applyMatch(matchIdx, replacement) {
+    if (state.isBusy) return;
     hidePopover();
+    const m = state.matches[matchIdx];
     const body = getEditorBody();
-    if (!body) return;
-    const spans = Array.from(body.querySelectorAll(`span.ti-lt-mark[data-match-id="${matchIdx}"]`));
-    if (spans.length) {
-      const first = spans[0];
-      const textNode = first.ownerDocument.createTextNode(replacement);
-      first.parentNode.replaceChild(textNode, first);
-      for (let i = 1; i < spans.length; i++) {
-        spans[i].parentNode.removeChild(spans[i]);
+    state.isApplyingDom = true;
+    try {
+      if (body) {
+        const spans = Array.from(body.querySelectorAll(`span.ti-lt-mark[data-match-id="${matchIdx}"]`));
+        if (spans.length) {
+          const first = spans[0];
+          const textNode = first.ownerDocument.createTextNode(replacement);
+          first.parentNode.replaceChild(textNode, first);
+          for (let i = 1; i < spans.length; i++) {
+            spans[i].parentNode.removeChild(spans[i]);
+          }
+          body.normalize();
+          if (state.editor) state.editor.nodeChanged();
+        }
       }
-      body.normalize();
-      if (state.editor) state.editor.nodeChanged();
+    } finally {
+      state.isApplyingDom = false;
     }
-    runHtmlCheck(true);
+    if (m) m._dismissed = true;
+    if (state.activeMatchId === matchIdx) state.activeMatchId = null;
+    renderSidebar();
   }
 
   function ignoreMatch(matchIdx) {
+    if (state.isBusy) return;
     hidePopover();
+    const m = state.matches[matchIdx];
     const body = getEditorBody();
-    if (!body) return;
-    const spans = Array.from(body.querySelectorAll(`span.ti-lt-mark[data-match-id="${matchIdx}"]`));
-    spans.forEach((sp) => {
-      const parent = sp.parentNode;
-      if (!parent) return;
-      while (sp.firstChild) parent.insertBefore(sp.firstChild, sp);
-      parent.removeChild(sp);
-    });
-    body.normalize();
-    state.matches.splice(matchIdx, 1);
-    runHtmlCheck(true);
+    state.isApplyingDom = true;
+    try {
+      if (body) {
+        const spans = body.querySelectorAll(`span.ti-lt-mark[data-match-id="${matchIdx}"]`);
+        unwrapSpans(spans, body);
+        if (state.editor) state.editor.nodeChanged();
+      }
+    } finally {
+      state.isApplyingDom = false;
+    }
+    if (m) m._dismissed = true;
+    if (state.activeMatchId === matchIdx) state.activeMatchId = null;
+    renderSidebar();
   }
 
-  async function acceptWord(word) {
+  async function acceptWord(word, matchIdx) {
+    if (state.isBusy) return;
     hidePopover();
     const clean = (word || "").trim();
     if (!clean) return;
-    const res = await fetch(`${cfg.apiBase}/v2/words/add`, {
-      method: "POST",
-      headers: authHeaders({ "Content-Type": "application/json" }),
-      body: JSON.stringify({ word: clean, ...authPayloadFields() })
-    });
-    if (res.ok) {
+    const statusEl = document.getElementById("checkStatus");
+    setBusy(true, `Adding "${clean}" to personal dictionary...`);
+    try {
+      const res = await fetch(`${cfg.apiBase}/v2/words/add`, {
+        method: "POST",
+        headers: authHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ word: clean, ...authPayloadFields() })
+      });
+      if (!res.ok) {
+        statusEl.textContent = `Error (${res.status}): Could not save "${clean}".`;
+        return;
+      }
+
+      const body = getEditorBody();
+      const chars = Array.from(state.plainText || "");
+      state.isApplyingDom = true;
+      try {
+        state.matches.forEach((m, idx) => {
+          if (m._dismissed) return;
+          const matchWord = getMatchWord(m, idx, chars).trim();
+          if (idx === matchIdx || matchWord === clean) {
+            m._dismissed = true;
+            if (body) {
+              unwrapSpans(body.querySelectorAll(`span.ti-lt-mark[data-match-id="${idx}"]`), body);
+            }
+          }
+        });
+        if (body && state.editor) state.editor.nodeChanged();
+      } finally {
+        state.isApplyingDom = false;
+      }
+
+      if (state.activeMatchId === matchIdx) state.activeMatchId = null;
+      renderSidebar();
       await loadPersonalDictionary();
-      await runHtmlCheck(true);
+      statusEl.textContent = `Added "${clean}" to personal dictionary.`;
+    } catch (e) {
+      statusEl.textContent = `Network error: ${e.message}`;
+    } finally {
+      if (state.isBusy) setBusy(false);
     }
   }
 
   function showWordPopover(spanEl, matchIdx, clientX, clientY) {
     const m = state.matches[matchIdx];
-    if (!m) return;
+    if (!m || m._dismissed) return;
     focusMatch(matchIdx);
     const pop = document.getElementById("wordPopover");
-    const chars = Array.from(state.plainText);
-    const spanText = chars.slice(m.offset, m.offset + m.length).join("") || spanEl.textContent;
+    const spanText = getMatchWord(m, matchIdx) || spanEl.textContent;
     const sugs = (m.replacements || [])
       .slice(0, 6)
       .map(
@@ -371,7 +515,7 @@
         ? `<button class="dict-chip" onclick="window.__tiApp.acceptWord('${escapeAttr(spanText).replace(
             /\\/g,
             "\\\\"
-          )}')">+ Add to Dictionary</button>`
+          )}', ${matchIdx})">+ Add to Dictionary</button>`
         : "";
     const ignoreBtn = `<button class="dict-chip" onclick="window.__tiApp.ignoreMatch(${matchIdx})">Ignore</button>`;
 
@@ -462,13 +606,19 @@
   };
 
   async function deleteDictWord(word) {
-    await fetch(`${cfg.apiBase}/v2/words/delete`, {
-      method: "POST",
-      headers: authHeaders({ "Content-Type": "application/json" }),
-      body: JSON.stringify({ word, ...authPayloadFields() })
-    });
-    await loadPersonalDictionary();
-    await runHtmlCheck(true);
+    if (state.isBusy) return;
+    setBusy(true, `Removing "${word}" from dictionary...`);
+    try {
+      await fetch(`${cfg.apiBase}/v2/words/delete`, {
+        method: "POST",
+        headers: authHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ word, ...authPayloadFields() })
+      });
+      await loadPersonalDictionary();
+    } finally {
+      if (state.isBusy) setBusy(false);
+    }
+    if (isAutoCheckEnabled()) await runHtmlCheck(false);
   }
 
   window.submitAuth = async (kind) => {
@@ -493,7 +643,7 @@
     syncUserUI();
     closeModal("authModal");
     await loadPersonalDictionary();
-    await runHtmlCheck(true);
+    if (isAutoCheckEnabled()) await runHtmlCheck(false);
   };
 
   window.logoutUser = async () => {
@@ -503,7 +653,7 @@
     state.user = loadSavedAuth();
     syncUserUI();
     await loadPersonalDictionary();
-    await runHtmlCheck(true);
+    if (isAutoCheckEnabled()) await runHtmlCheck(false);
   };
 
   // Global UI actions
@@ -515,13 +665,24 @@
     renderSidebar();
   };
   window.loadSampleHtml = () => {
+    if (state.isBusy) return;
     setCleanHtml(SAMPLE_HTML);
-    runHtmlCheck(true);
+    if (isAutoCheckEnabled()) {
+      runHtmlCheck(false);
+    } else {
+      state.matches = [];
+      state.activeMatchId = null;
+      renderSidebar();
+      document.getElementById("checkStatus").textContent = "Sample loaded. Click Check Document to spellcheck.";
+    }
   };
   window.clearEditor = () => {
+    if (state.isBusy) return;
     setCleanHtml("<p></p>");
     state.matches = [];
+    state.activeMatchId = null;
     renderSidebar();
+    document.getElementById("checkStatus").textContent = "Document cleared.";
   };
   window.copyCleanHtml = async () => {
     const clean = getCleanHtml();
@@ -538,10 +699,18 @@
     document.getElementById("rawHtmlModal").classList.add("open");
   };
   window.applyRawHtml = () => {
+    if (state.isBusy) return;
     const raw = document.getElementById("rawHtmlInput").value;
     setCleanHtml(raw);
     closeModal("rawHtmlModal");
-    runHtmlCheck(true);
+    if (isAutoCheckEnabled()) {
+      runHtmlCheck(false);
+    } else {
+      state.matches = [];
+      state.activeMatchId = null;
+      renderSidebar();
+      document.getElementById("checkStatus").textContent = "HTML loaded. Click Check Document to spellcheck.";
+    }
   };
   window.closeModal = (id) => document.getElementById(id).classList.remove("open");
 
@@ -556,9 +725,33 @@
     ta.replaceWith(div);
     state.fallbackEl = div;
     div.addEventListener("input", scheduleAutoCheck);
-    div.addEventListener("paste", () => setTimeout(() => runHtmlCheck(true), 80));
+    div.addEventListener("paste", () => {
+      if (isAutoCheckEnabled()) scheduleAutoCheck();
+    });
     bindMarkInteractions(div, () => ({ left: 0, top: 0 }));
-    runHtmlCheck(true);
+    if (isAutoCheckEnabled()) {
+      runHtmlCheck(false);
+    } else {
+      document.getElementById("checkStatus").textContent = "Auto-check is off. Click Check Document to spellcheck.";
+    }
+  }
+
+  function initAutoCheckToggle() {
+    const toggle = document.getElementById("autoCheckToggle");
+    if (!toggle) return;
+    const saved = localStorage.getItem("ti_lt_auto_check");
+    toggle.checked = saved === null ? true : saved === "true";
+    toggle.addEventListener("change", () => {
+      localStorage.setItem("ti_lt_auto_check", String(toggle.checked));
+      if (!toggle.checked) {
+        clearTimeout(state.debounceTimer);
+        if (state.abortController && !state.lastCheckWasManual) {
+          state.abortController.abort();
+        }
+        const statusEl = document.getElementById("checkStatus");
+        if (statusEl) statusEl.textContent = "Auto-check is off. Click Check Document to spellcheck.";
+      }
+    });
   }
 
   function initContextToggle() {
@@ -570,11 +763,17 @@
     toggle.addEventListener("change", () => {
       localStorage.setItem("ti_lt_use_context", String(toggle.checked));
       updateContextBadge(false, toggle.checked);
-      runHtmlCheck(true);
+      if (isAutoCheckEnabled()) {
+        runHtmlCheck(false);
+      } else {
+        const statusEl = document.getElementById("checkStatus");
+        if (statusEl) statusEl.textContent = "Context AI preference saved. Click Check Document to run.";
+      }
     });
   }
 
   function initEditor() {
+    initAutoCheckToggle();
     initContextToggle();
     syncUserUI();
     loadPersonalDictionary();
@@ -615,11 +814,15 @@
             const r = iframe.getBoundingClientRect();
             return { left: r.left, top: r.top };
           });
-          runHtmlCheck(true);
+          if (isAutoCheckEnabled()) {
+            runHtmlCheck(false);
+          } else {
+            document.getElementById("checkStatus").textContent = "Auto-check is off. Click Check Document to spellcheck.";
+          }
         });
         editor.on("input", scheduleAutoCheck);
         editor.on("PastePostProcess", () => {
-          setTimeout(() => runHtmlCheck(true), 80);
+          if (isAutoCheckEnabled()) scheduleAutoCheck();
         });
       }
     });

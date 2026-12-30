@@ -27,7 +27,7 @@ class RuleRegistry:
         reranker: Optional[TiRoBERTaReranker] = None,
     ):
         self.rules: List[BaseRule] = [
-            TigrinyaSpellerRule(speller, reranker=reranker),
+            TigrinyaSpellerRule(speller, reranker=reranker, tagger=tagger),
             ContextConfusionRule(speller, reranker=reranker),
             ApostropheContractionRule(speller),
             ArchaicGeezRule(speller),

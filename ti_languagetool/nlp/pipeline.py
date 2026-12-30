@@ -86,6 +86,17 @@ class TigrinyaPipeline:
         for rule in active_rules:
             matches.extend(rule.check(ctx))
 
+        # Suppress redundant MORFOLOGIK_RULE_TI when a more specific rule matched the exact same span
+        specific_spans = {
+            (m.offset, m.length) for m in matches if m.rule_id != "MORFOLOGIK_RULE_TI"
+        }
+        if specific_spans:
+            matches = [
+                m
+                for m in matches
+                if m.rule_id != "MORFOLOGIK_RULE_TI" or (m.offset, m.length) not in specific_spans
+            ]
+
         matches.sort(key=lambda m: (m.offset, m.length, m.rule_id))
         return matches
 

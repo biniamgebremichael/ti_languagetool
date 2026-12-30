@@ -27,11 +27,11 @@
     <section class="editor-shell">
       <div class="editor-toolbar-bar">
         <div class="toolbar-group">
-          <button class="btn btn-primary" onclick="runHtmlCheck(true)">✓ Check Document</button>
-          <button class="btn btn-secondary btn-sm" onclick="loadSampleHtml()">Sample HTML</button>
-          <button class="btn btn-secondary btn-sm" onclick="copyCleanHtml()">Copy Clean HTML</button>
-          <button class="btn btn-secondary btn-sm" onclick="openRawHtmlModal()">Paste Raw HTML</button>
-          <button class="btn btn-secondary btn-sm" onclick="clearEditor()">Clear</button>
+          <button type="button" data-check-lock="1" class="btn btn-primary" onclick="runHtmlCheck(true)">✓ Check Document</button>
+          <button type="button" data-check-lock="1" class="btn btn-secondary btn-sm" onclick="loadSampleHtml()">Sample HTML</button>
+          <button type="button" class="btn btn-secondary btn-sm" onclick="copyCleanHtml()">Copy Clean HTML</button>
+          <button type="button" data-check-lock="1" class="btn btn-secondary btn-sm" onclick="openRawHtmlModal()">Paste Raw HTML</button>
+          <button type="button" data-check-lock="1" class="btn btn-secondary btn-sm" onclick="clearEditor()">Clear</button>
         </div>
         <div class="toolbar-group">
           <label class="toggle-label" title="Use TiRoBERTa AI model to rank spelling suggestions by sentence context">
@@ -47,6 +47,12 @@
 
       <div class="editor-wrap">
         <textarea id="tiEditor"></textarea>
+        <div id="editorBusyOverlay" class="busy-overlay" hidden aria-live="polite">
+          <div class="busy-card">
+            <span class="busy-spinner" aria-hidden="true"></span>
+            <span id="busyOverlayText">Checking document... please wait</span>
+          </div>
+        </div>
       </div>
 
       <div class="editor-footer">
@@ -127,8 +133,8 @@
         <textarea id="rawHtmlInput" rows="8" placeholder="<h3>ኣስመራ</h3><p>...</p>"></textarea>
       </div>
       <div class="toolbar-group" style="justify-content:flex-end">
-        <button class="btn btn-secondary btn-sm" onclick="closeModal('rawHtmlModal')">Cancel</button>
-        <button class="btn btn-primary btn-sm" onclick="applyRawHtml()">Load &amp; Check HTML</button>
+        <button type="button" class="btn btn-secondary btn-sm" onclick="closeModal('rawHtmlModal')">Cancel</button>
+        <button type="button" data-check-lock="1" class="btn btn-primary btn-sm" onclick="applyRawHtml()">Load HTML</button>
       </div>
     </div>
   </div>
