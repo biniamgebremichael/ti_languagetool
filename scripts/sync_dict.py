@@ -13,6 +13,7 @@ Usage:
 
 import argparse
 import gzip
+import importlib.util
 import json
 import pickle
 import re
@@ -339,9 +340,45 @@ def main() -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
 
     fst_path = pyfoma_dir / "build" / "spell_dict.fst"
+    stems_tsv = pyfoma_dir / "exports" / "languagetool" / "ti_stems.tsv"
     words_txt = pyfoma_dir / "exports" / "languagetool" / "ti_ER_words.txt"
+    has_pyfoma = importlib.util.find_spec("pyfoma") is not None
 
-    if fst_path.exists():
+    flag_bits = {"E": 1, "P": 2, "Z": 4, "A": 8}
+    stem_flags: Dict[str, int] = {}
+    stem_freqs: Dict[str, int] = {}
+
+    if stems_tsv.exists():
+        print(f"1. Building minimized stem DAFSA from {stems_tsv}...", flush=True)
+        stems: List[str] = []
+        with stems_tsv.open("r", encoding="utf-8") as fh:
+            for raw in fh:
+                parts = raw.rstrip("\r\n").split("\t")
+                if not parts or not parts[0]:
+                    continue
+                st = parts[0]
+                fl_str = parts[1] if len(parts) >= 2 else ""
+                fq = int(parts[2]) if len(parts) >= 3 and parts[2].isdigit() else 0
+                stems.append(st)
+                if fl_str:
+                    mask = 0
+                    for ch in fl_str:
+                        mask |= flag_bits.get(ch, 0)
+                    if mask:
+                        stem_flags[st] = mask
+                if fq > 1:
+                    stem_freqs[st] = fq
+        stems.sort()
+        word_count = len(stems)
+        t_dafsa = time.time()
+        init_id, is_final, trans = build_minimized_dafsa(stems)
+        arc_count = sum(len(m) for m in trans)
+        print(
+            f"   Minimized stem DAFSA in {time.time() - t_dafsa:.2f}s: "
+            f"stems={word_count:,}, flagged={len(stem_flags):,}, states={len(is_final):,}, arcs={arc_count:,}",
+            flush=True,
+        )
+    elif fst_path.exists() and has_pyfoma:
         print(f"1. Extracting DFA from {fst_path}...", flush=True)
         init_id, is_final, trans = extract_dfa_from_pyfoma(fst_path)
         word_count = None
@@ -358,16 +395,21 @@ def main() -> None:
             flush=True,
         )
     else:
-        raise FileNotFoundError(f"Neither {fst_path} nor {words_txt} found.")
+        raise FileNotFoundError(f"Neither {stems_tsv}, {fst_path}, nor {words_txt} found.")
 
     print("2. Loading frequencies...", flush=True)
     freqs = load_frequencies(pyfoma_dir)
+    if stem_freqs:
+        for k, v in stem_freqs.items():
+            if v > freqs.get(k, 0):
+                freqs[k] = v
     meta_path = pyfoma_dir / "build" / "spell_meta.json"
     meta = json.loads(meta_path.read_text(encoding="utf-8")) if meta_path.exists() else {}
     if word_count is not None:
-        meta["vocab_size"] = word_count
+        meta["stem_count"] = word_count
     meta["dfa_states"] = len(is_final)
     meta["dfa_arcs"] = sum(len(m) for m in trans)
+    meta["stem_flags_enabled"] = bool(stem_flags)
     meta["synced_from"] = str(pyfoma_dir)
     meta["synced_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
@@ -378,6 +420,7 @@ def main() -> None:
                 "init_id": init_id,
                 "is_final": is_final,
                 "trans": trans,
+                "stem_flags": stem_flags,
                 "freqs": freqs,
                 "meta": meta,
             },

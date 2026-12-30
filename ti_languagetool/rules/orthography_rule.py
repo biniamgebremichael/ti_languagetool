@@ -32,7 +32,7 @@ class ArchaicGeezRule(BaseRule):
                 norm = normalize_geez(tok.text)
                 if norm == tok.text:
                     continue
-                suggestions = [norm] if self.speller.in_dfa(norm) else self.speller.suggest(norm, max_suggestions=5)
+                suggestions = [norm] if self.speller.in_dfa_or_clitic(norm) else self.speller.suggest(norm, max_suggestions=5)
                 if norm not in suggestions:
                     suggestions = [norm] + suggestions[:4]
                 matches.append(

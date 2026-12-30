@@ -66,6 +66,16 @@ def test_dfa_speller_valid_and_invalid(pipeline: TigrinyaPipeline):
     assert sp_matches[0].offset == 0
     assert sp_matches[0].length == len("ገብረረ")
 
+    # ሳላ paradigm (all genders/numbers + enclitics), ተገለሀ, ተሓሳሰብ, and standalone ውን exclusion
+    for ok_tok in ("ሳልኡንውን", "ሳልአንውን", "ሳልአን", "ሳላኻ", "ሳላኽን", "ብሳልአንውን", "ተገለሀ", "ተሓሳሰብ", "እውን"):
+        assert pipeline.speller.is_correct(ok_tok), f"Expected {ok_tok!r} to be valid"
+        assert pipeline.check(f"{ok_tok}።") == [], f"Expected {ok_tok!r} to produce no errors"
+    assert not pipeline.speller.is_correct("ውን")
+    # Invariant: every returned suggestion must be accepted on re-check
+    for typo in ("ገብረረ", "ሳልአንውንንን", "ክሓቱእውን", "ገብረረ'ውን"):
+        for sug in pipeline.speller.suggest(typo):
+            assert pipeline.speller.is_correct(sug), f"Suggested word {sug!r} failed is_correct()"
+
 
 def test_archaic_geez_normalization(pipeline: TigrinyaPipeline):
     text = "ሠርሐ።"
@@ -111,15 +121,16 @@ def test_word_repeat_and_reduplicative_exception(pipeline: TigrinyaPipeline):
 
 def test_word_boundary_split(pipeline: TigrinyaPipeline):
     # Protected words must NOT be flagged
-    ok = pipeline.check("ስለምንታይ ስለዚ ከደ።")
+    ok = pipeline.check("ስለምንታይ ስለዚ ካብኣቶም ናብራኦምን ከደ።")
     assert "TI_WORD_BOUNDARY_SPLIT" not in _ids(ok)
 
-    # Wrongly merged ስለ+verb should be flagged
-    bad_text = "ስለገበረ ከደ።"
+    # Wrongly merged ስለ+verb and ካብ+noun should be flagged
+    bad_text = "ስለገበረ ካብፖለቲካ ከደ።"
     bad = pipeline.check(bad_text)
     wb = [m for m in bad if m.rule_id == "TI_WORD_BOUNDARY_SPLIT"]
-    assert len(wb) == 1
+    assert len(wb) == 2
     assert wb[0].replacements == ["ስለ ገበረ"]
+    assert wb[1].replacements == ["ካብ ፖለቲካ"]
 
 
 def test_wrong_word_in_context(pipeline: TigrinyaPipeline):

@@ -15,6 +15,11 @@ _PROCLITIC_PREPS = ("ን", "ብ")
 _NOMINAL_ENCLITICS = ("ን", "ውን", "ስ", "ዶ")
 _ALL_STRIPPABLE_ENCLITICS = tuple(dict.fromkeys((*_NOMINAL_ENCLITICS, *ALLOWED_ENCLITICS)))
 
+FLAG_E = 1  # Enclitics (-ን, -ውን, -ስ, -ዶ)
+FLAG_P = 2  # Bound nominal prepositions (ን-, ብ-)
+FLAG_Z = 4  # Verb relative prefix (ዝ-)
+FLAG_A = 8  # Verb negative circumfix (ኣይ-...-ን)
+
 
 def _geez_edit_distance(a: str, b: str) -> float:
     """Weighted Levenshtein distance for comparing short candidate lists (e.g. ignore_words)."""
@@ -65,6 +70,7 @@ class TigrinyaDFASpeller:
         self._init_id: int = 0
         self._is_final: List[bool] = []
         self._trans: List[Dict[str, int]] = []
+        self.stem_flags: Dict[str, int] = {}
         self.freqs: Dict[str, int] = {}
         self.meta: dict = {}
         self.common_misspellings: Dict[str, List[str]] = {}
@@ -96,6 +102,7 @@ class TigrinyaDFASpeller:
         inst._init_id = 0
         inst._is_final = is_final
         inst._trans = trans
+        inst.stem_flags = {}
         inst.freqs = dict(freqs or {})
         inst.common_misspellings = dict(common_misspellings or {})
         inst._curated_targets = {s for sugs in inst.common_misspellings.values() for s in sugs if " " not in s}
@@ -116,6 +123,7 @@ class TigrinyaDFASpeller:
         self._init_id = payload["init_id"]
         self._is_final = payload["is_final"]
         self._trans = payload["trans"]
+        self.stem_flags = payload.get("stem_flags", {})
         self.freqs = payload.get("freqs", {})
         self.meta = payload.get("meta", {})
 
@@ -145,11 +153,46 @@ class TigrinyaDFASpeller:
         return self._is_final[cur]
 
     def _in_dfa_or_nominal_clitic(self, word: str) -> bool:
-        """Accept exact DFA word or licensed nominal proclitic+stem+enclitic (without apostrophe)."""
+        """Accept exact DFA word or licensed affix+stem (via stem_flags or pos fallback)."""
         if not word or not ETHIOPIC_WORD_RE.match(word):
             return False
         if self.in_dfa(word):
             return True
+
+        if self.stem_flags:
+            # Verb circumfix ኣይ-...-ን (FLAG_A)
+            if len(word) >= 5 and word.startswith("ኣይ") and word.endswith("ን"):
+                stem = word[2:-1]
+                if (self.stem_flags.get(stem, 0) & FLAG_A) and self.in_dfa(stem):
+                    return True
+            # Verb relative prefix ዝ- (FLAG_Z)
+            if len(word) >= 3 and word.startswith("ዝ"):
+                stem = word[1:]
+                if (self.stem_flags.get(stem, 0) & FLAG_Z) and self.in_dfa(stem):
+                    return True
+            # Nominal proclitic (FLAG_P) + stem + enclitic (FLAG_E)
+            for pre in ("", *_PROCLITIC_PREPS):
+                if pre and not word.startswith(pre):
+                    continue
+                for enc in ("", *_NOMINAL_ENCLITICS):
+                    if enc and not word.endswith(enc):
+                        continue
+                    if not pre and not enc:
+                        continue
+                    stem = word[len(pre) : len(word) - len(enc)]
+                    if len(stem) < 2 or not self.in_dfa(stem):
+                        continue
+                    if stem in self._curated_targets:
+                        return True
+                    fl = self.stem_flags.get(stem, 0)
+                    if enc and not ((fl & FLAG_E) or self.in_dfa(stem + enc)):
+                        continue
+                    if pre and not (fl & FLAG_P):
+                        if not (enc and self.in_dfa(pre + stem)):
+                            continue
+                    return True
+            return False
+
         for pre in ("", *_PROCLITIC_PREPS):
             if pre and not word.startswith(pre):
                 continue
@@ -334,7 +377,11 @@ class TigrinyaDFASpeller:
             left, tail = parts
             if left and tail in ALLOWED_ENCLITICS and len(left) >= 2:
                 # Suggest without apostrophe (e.g. ክሓቱውን rather than ክሓቱ'ውን)
-                return [f"{s}{tail}" for s in self.suggest(left, max_suggestions=max_suggestions, ignore_words=ignore_words)]
+                return [
+                    f"{s}{tail}"
+                    for s in self.suggest(left, max_suggestions=max_suggestions, ignore_words=ignore_words)
+                    if self.is_correct(f"{s}{tail}", ignore_words=ignore_words)
+                ]
             return []
 
         if not ETHIOPIC_WORD_RE.match(w):
@@ -367,31 +414,30 @@ class TigrinyaDFASpeller:
                 if cand not in candidates or ccost < candidates[cand]:
                     candidates[cand] = ccost
 
-        # 3. Clitic-aware DFA suggestions (handles valid pre+stem+enc combinations like ን+ዝርግሐ+ን
-        # where pre+stem and stem+enc are in the DFA but the combined token wasn't materialized).
+        # 3. Guided clitic-aware DFA suggestions (only strip affixes present on `norm`)
         stem_freq_bonus: Dict[str, int] = {}
-        for pre in ("", *_PROCLITIC_PREPS):
-            if pre and not norm.startswith(pre):
+        matched_prefixes = [pre for pre in (*_PROCLITIC_PREPS, "ዝ", "ኣይ") if norm.startswith(pre)]
+        matched_suffixes = [enc for enc in _ALL_STRIPPABLE_ENCLITICS if norm.endswith(enc)]
+        affix_pairs: List[Tuple[str, str]] = []
+        for pre in ("", *matched_prefixes):
+            for enc in ("", *matched_suffixes):
+                if pre or enc:
+                    affix_pairs.append((pre, enc))
+        for pre, enc in affix_pairs:
+            stem = norm[len(pre) : len(norm) - len(enc)]
+            if len(stem) < 2:
                 continue
-            for enc in ("", *_ALL_STRIPPABLE_ENCLITICS):
-                if enc and not norm.endswith(enc):
+            stem_hits = self._beam_suggest(stem, max_cost=1.0, max_pops=12000, max_cands=12)
+            for sc, scost in stem_hits.items():
+                wrapped = f"{pre}{sc}{enc}"
+                if wrapped == w or not self.in_dfa_or_clitic(wrapped):
                     continue
-                if not pre and not enc:
-                    continue
-                stem = norm[len(pre) : len(norm) - len(enc)]
-                if len(stem) < 3:
-                    continue
-                stem_hits = self._beam_suggest(stem, max_cost=1.0, max_pops=12000, max_cands=12)
-                for sc, scost in stem_hits.items():
-                    wrapped = f"{pre}{sc}{enc}"
-                    if wrapped == w or not self.in_dfa_or_clitic(wrapped):
-                        continue
-                    adj = scost + 0.02
-                    if wrapped not in candidates or adj < candidates[wrapped]:
-                        candidates[wrapped] = adj
-                    sc_freq = self.freqs.get(sc, 0)
-                    if sc_freq > stem_freq_bonus.get(wrapped, 0):
-                        stem_freq_bonus[wrapped] = sc_freq
+                adj = scost + 0.02
+                if wrapped not in candidates or adj < candidates[wrapped]:
+                    candidates[wrapped] = adj
+                sc_freq = self.freqs.get(sc, 0)
+                if sc_freq > stem_freq_bonus.get(wrapped, 0):
+                    stem_freq_bonus[wrapped] = sc_freq
 
         if ignore_words:
             for uw in ignore_words:
@@ -411,5 +457,10 @@ class TigrinyaDFASpeller:
                 score = round(cost - 0.04 * math.log10(1 + freq), 3)
             return (score, abs(len(cand) - len(w)), -freq, cand)
 
+        def _is_valid_suggestion(cand: str) -> bool:
+            if " " in cand:
+                return all(self.is_correct(part, ignore_words=ignore_words) for part in cand.split())
+            return self.is_correct(cand, ignore_words=ignore_words)
+
         ranked = sorted(candidates.items(), key=_rank_key)
-        return [cand for cand, _ in ranked[:max_suggestions]]
+        return [cand for cand, _ in ranked if _is_valid_suggestion(cand)][:max_suggestions]

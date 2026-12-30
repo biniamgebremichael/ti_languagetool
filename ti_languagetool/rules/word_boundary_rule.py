@@ -8,11 +8,21 @@ from ..nlp.speller import TigrinyaDFASpeller
 from ..nlp.tagger import TigrinyaTagger
 from .base import BaseRule, RuleContext, RuleMatch
 
-_MERGED_PREP_RE = re.compile(r"^(ስለ|ምስ|ከም|እንተ|ብዘይ)(.+)$")
+_MERGED_PREP_RE = re.compile(r"^(ስለ|ምስ|ከም|እንተ|ብዘይ|ካብ|ናብ)(.+)$")
 _NON_SPLITTABLE: Set[str] = {
     "ስለምንታይ", "ስለዚ", "ምስቲ", "ምስታ", "ምስቶም", "ምስተን", "ምስዚ", "ምስዛ",
     "ከምቲ", "ከምታ", "ከምቶም", "ከምተን", "ከምዚ", "ከምዛ", "ከምኡ",
     "እንተደኣ", "እንተኾነ", "እንተዀነ", "ብዘይካ",
+    "ካብቲ", "ካብታ", "ካብቶም", "ካብተን", "ካብዚ", "ካብዛ", "ካብዞም", "ካብዘን",
+    "ናብቲ", "ናብታ", "ናብቶም", "ናብተን", "ናብዚ", "ናብዛ", "ናብዞም", "ናብዘን",
+    "ካብኣቶም", "ካብኣተን", "ካብኣታቶም", "ካብኣታተን",
+    "ናብኣቶም", "ናብኣተን", "ናብኣታቶም", "ናብኣታተን",
+    "ካብዚኣቶም", "ካብዚኣተን", "ናብዚኣቶም", "ናብዚኣተን",
+    "ናብራ", "ናብራታት", "ናብራታትን",
+    "ናብራይ", "ናብራይን", "ናብራኡ", "ናብራኡን", "ናብራኣ", "ናብራኣን",
+    "ናብራና", "ናብራናን", "ናብራኦም", "ናብራኦምን", "ናብራአን", "ናብራአንን",
+    "ናብራኻ", "ናብራኻን", "ናብራኺ", "ናብራኺን", "ናብራኹም", "ናብራኹምን", "ናብራኽን", "ናብራኽንን",
+    "ናብርኦም", "ናብርኦምን", "ናብርአን", "ናብርአንን", "ናብረአን", "ናብረአንን",
 }
 
 
@@ -44,12 +54,12 @@ class WordBoundaryRule(BaseRule):
                     continue
                 # If rest is a valid word and either rest is a verb or len(rest) > 3 with valid POS,
                 # flag when the merged token isn't an established single closed-class word.
-                if not self.speller.in_dfa(rest):
+                if not self.speller.in_dfa_or_clitic(rest):
                     continue
                 rest_tags = {pos for _, pos in self.tagger.lookup(normalize_geez(rest))}
                 word_tags = {pos for _, pos in tok.readings}
                 is_verb_split = any(t.startswith("V") for t in rest_tags) or any(t.startswith("V") for t in word_tags)
-                if (is_verb_split and len(rest) > 2) or (len(rest) > 3 and rest_tags and not self.speller.in_dfa(w)):
+                if (is_verb_split and len(rest) > 2) or (len(rest) > 3 and rest_tags and not self.speller.in_dfa_or_clitic(w)):
                     suggestion = f"{pre} {rest}"
                     matches.append(
                         RuleMatch(
