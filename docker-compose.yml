@@ -35,6 +35,7 @@ services:
       JWT_SECRET: "${JWT_SECRET:-change-me-in-production-use-long-random-string}"
     volumes:
       - ./languagetool.config:/app/languagetool.config:ro
+      - ./data:/app/data:ro
 
 volumes:
   ti_lt_hf_cache:
