@@ -202,7 +202,7 @@
 
   function isContextEnabled() {
     const el = document.getElementById("contextCheckToggle");
-    return el ? el.checked : true;
+    return el ? el.checked : false;
   }
 
   function updateContextBadge(contextUsed, requested) {
@@ -757,11 +757,11 @@
   function initContextToggle() {
     const toggle = document.getElementById("contextCheckToggle");
     if (!toggle) return;
-    const saved = localStorage.getItem("ti_lt_use_context");
-    toggle.checked = saved === null ? true : saved === "true";
+    const saved = localStorage.getItem("ti_lt_use_context_v2");
+    toggle.checked = saved === null ? false : saved === "true";
     updateContextBadge(false, toggle.checked);
     toggle.addEventListener("change", () => {
-      localStorage.setItem("ti_lt_use_context", String(toggle.checked));
+      localStorage.setItem("ti_lt_use_context_v2", String(toggle.checked));
       updateContextBadge(false, toggle.checked);
       if (isAutoCheckEnabled()) {
         runHtmlCheck(false);

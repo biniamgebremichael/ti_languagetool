@@ -9,6 +9,10 @@ services:
       MODEL_ID: "${TIROBERTA_MODEL_ID:-fgaim/tiroberta-base}"
       DEVICE: "${TIROBERTA_DEVICE:-cpu}"
       EDIT_COST_WEIGHT: "${TIROBERTA_EDIT_COST_WEIGHT:-1.5}"
+      TORCH_NUM_THREADS: "${TIROBERTA_THREADS:-2}"
+      OMP_NUM_THREADS: "${TIROBERTA_THREADS:-2}"
+      QUANTIZE_CPU: "${TIROBERTA_QUANTIZE_CPU:-true}"
+      MAX_CONTEXT_TOKENS: "${TIROBERTA_MAX_CONTEXT_TOKENS:-128}"
     volumes:
       - ti_lt_hf_cache:/data/hf_cache
     ports:

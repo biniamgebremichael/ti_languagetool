@@ -54,7 +54,7 @@ class TigrinyaPipeline:
         *,
         ignore_words: Optional[AbstractSet[str]] = None,
         max_suggestions: int = 10,
-        use_context: bool = True,
+        use_context: bool = False,
         enabled_rules: Optional[Iterable[str]] = None,
         disabled_rules: Optional[Iterable[str]] = None,
         enabled_categories: Optional[Iterable[str]] = None,

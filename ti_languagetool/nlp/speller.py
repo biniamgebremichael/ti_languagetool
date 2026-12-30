@@ -5,6 +5,7 @@ import heapq
 import math
 import pickle
 import time
+from functools import lru_cache
 from pathlib import Path
 from typing import AbstractSet, Callable, Dict, List, Optional, Set, Tuple
 
@@ -76,6 +77,7 @@ class TigrinyaDFASpeller:
         self.common_misspellings: Dict[str, List[str]] = {}
         self._curated_targets: Set[str] = set()
         self.load_seconds: float = 0.0
+        self._suggest_cached = lru_cache(maxsize=4096)(self._suggest_with_costs_uncached)
 
     @classmethod
     def from_words(
@@ -381,28 +383,37 @@ class TigrinyaDFASpeller:
         w = (word or "").strip()
         if not w or len(w) < 2:
             return []
+        ignore_key = frozenset(ignore_words) if ignore_words else frozenset()
+        return list(self._suggest_cached(w, max_suggestions, ignore_key))
+
+    def _suggest_with_costs_uncached(
+        self,
+        w: str,
+        max_suggestions: int,
+        ignore_words: frozenset,
+    ) -> Tuple[Tuple[str, float], ...]:
         if ignore_words and (w in ignore_words or normalize_geez(w) in ignore_words):
-            return []
+            return ()
         self.ensure_loaded()
         if self.in_dfa_or_clitic(w):
-            return []
+            return ()
 
         parts = split_apostrophe_token(w)
         if parts is not None:
             left, tail = parts
             if left and tail in ALLOWED_ENCLITICS and len(left) >= 2:
                 # Suggest without apostrophe (e.g. ክሓቱውን rather than ክሓቱ'ውን)
-                return [
+                return tuple(
                     (f"{s}{tail}", c)
                     for s, c in self.suggest_with_costs(
                         left, max_suggestions=max_suggestions, ignore_words=ignore_words
                     )
                     if self.is_correct(f"{s}{tail}", ignore_words=ignore_words)
-                ]
-            return []
+                )
+            return ()
 
         if not ETHIOPIC_WORD_RE.match(w):
-            return []
+            return ()
 
         candidates: Dict[str, float] = {}
 
@@ -420,37 +431,38 @@ class TigrinyaDFASpeller:
                 candidates[lv] = 0.18
 
         # 2. Tigrinya-tuned DFA beam search (vowel/confusable/transposition/missing-char prioritized)
-        pass1 = self._beam_suggest(w, max_cost=1.25, max_pops=25000, max_cands=max_suggestions * 5)
+        pass1 = self._beam_suggest(w, max_cost=1.25, max_pops=12000, max_cands=max_suggestions * 4)
         for cand, ccost in pass1.items():
             if cand not in candidates or ccost < candidates[cand]:
                 candidates[cand] = ccost
 
-        if len(candidates) < 5:
-            pass2 = self._beam_suggest(w, max_cost=2.15, max_pops=35000, max_cands=max_suggestions * 4)
+        if len(candidates) < 3:
+            pass2 = self._beam_suggest(w, max_cost=2.15, max_pops=18000, max_cands=max_suggestions * 3)
             for cand, ccost in pass2.items():
                 if cand not in candidates or ccost < candidates[cand]:
                     candidates[cand] = ccost
 
         # 3. Guided clitic-aware DFA suggestions (only strip affixes present on `norm`)
-        matched_prefixes = [pre for pre in (*_PROCLITIC_PREPS, "ዝ", "ኣይ") if norm.startswith(pre)]
-        matched_suffixes = [enc for enc in _ALL_STRIPPABLE_ENCLITICS if norm.endswith(enc)]
-        affix_pairs: List[Tuple[str, str]] = []
-        for pre in ("", *matched_prefixes):
-            for enc in ("", *matched_suffixes):
-                if pre or enc:
-                    affix_pairs.append((pre, enc))
-        for pre, enc in affix_pairs:
-            stem = norm[len(pre) : len(norm) - len(enc)]
-            if len(stem) < 2:
-                continue
-            stem_hits = self._beam_suggest(stem, max_cost=1.0, max_pops=12000, max_cands=12)
-            for sc, scost in stem_hits.items():
-                wrapped = f"{pre}{sc}{enc}"
-                if wrapped == w or not self.in_dfa_or_clitic(wrapped):
+        if len(candidates) < max_suggestions:
+            matched_prefixes = [pre for pre in (*_PROCLITIC_PREPS, "ዝ", "ኣይ") if norm.startswith(pre)]
+            matched_suffixes = [enc for enc in _ALL_STRIPPABLE_ENCLITICS if norm.endswith(enc)]
+            affix_pairs: List[Tuple[str, str]] = []
+            for pre in ("", *matched_prefixes):
+                for enc in ("", *matched_suffixes):
+                    if pre or enc:
+                        affix_pairs.append((pre, enc))
+            for pre, enc in affix_pairs:
+                stem = norm[len(pre) : len(norm) - len(enc)]
+                if len(stem) < 2:
                     continue
-                adj = scost + 0.02
-                if wrapped not in candidates or adj < candidates[wrapped]:
-                    candidates[wrapped] = adj
+                stem_hits = self._beam_suggest(stem, max_cost=1.0, max_pops=6000, max_cands=8)
+                for sc, scost in stem_hits.items():
+                    wrapped = f"{pre}{sc}{enc}"
+                    if wrapped == w or not self.in_dfa_or_clitic(wrapped):
+                        continue
+                    adj = scost + 0.02
+                    if wrapped not in candidates or adj < candidates[wrapped]:
+                        candidates[wrapped] = adj
 
         if ignore_words:
             for uw in ignore_words:
@@ -472,4 +484,4 @@ class TigrinyaDFASpeller:
             return self.is_correct(cand, ignore_words=ignore_words)
 
         ranked = sorted(candidates.items(), key=_rank_key)
-        return [(cand, cost) for cand, cost in ranked if _is_valid_suggestion(cand)][:max_suggestions]
+        return tuple((cand, cost) for cand, cost in ranked if _is_valid_suggestion(cand))[:max_suggestions]

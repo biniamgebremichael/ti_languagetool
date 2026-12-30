@@ -291,10 +291,11 @@ def test_html_check_endpoint_and_ui_routes(client: TestClient):
     assert "ተስፋምሕረት" not in body["words"]
     assert "ገብረረ" in body["words"]
 
-    # UI routes served cleanly and expose context-aware toggle, busy overlay, and auto-check controls
+    # UI routes served cleanly: context-aware OFF by default, busy overlay & auto-check controls present
     ui_html = client.get("/")
     assert ui_html.status_code == 200
-    assert 'id="contextCheckToggle" type="checkbox" checked' in ui_html.text
+    assert 'id="contextCheckToggle" type="checkbox" />' in ui_html.text
+    assert "Context AI: Off" in ui_html.text
     assert 'id="autoCheckToggle" type="checkbox" checked' in ui_html.text
     assert 'id="editorBusyOverlay"' in ui_html.text
     assert client.get("/ui/config.js").status_code == 200
@@ -306,11 +307,15 @@ def test_html_check_endpoint_and_ui_routes(client: TestClient):
     assert styles_css.status_code == 200
     assert ".busy-overlay" in styles_css.text
 
-    # Verify useContext flag on /v2/check/html
-    res_no_ctx = client.post(
+    # Omitting useContext defaults to False (acts as if TiRoBERTa does not exist)
+    res_default_ctx = client.post(
         "/v2/check/html",
-        json={"html": "<p>ገብረረ</p>", "language": "ti", "useContext": False},
+        json={"html": "<p>ገብረረ</p>", "language": "ti"},
     )
-    assert res_no_ctx.status_code == 200
-    assert res_no_ctx.json()["contextAware"] is False
+    assert res_default_ctx.status_code == 200
+    assert res_default_ctx.json()["contextAware"] is False
+
+    res_v2_default = client.post("/v2/check", data={"language": "ti", "text": "ገብረረ"})
+    assert res_v2_default.status_code == 200
+    assert res_v2_default.json()["contextAware"] is False
 

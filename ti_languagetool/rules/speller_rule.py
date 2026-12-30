@@ -34,9 +34,8 @@ class TigrinyaSpellerRule(BaseRule):
         matches: List[RuleMatch] = []
         pending_rerank: List[Tuple[int, RerankQuery]] = []
         use_reranker = bool(ctx.use_context and self.reranker and self.reranker.enabled)
-        # Fetch a wider candidate pool when contextual reranking is active so the LM can
-        # promote contextually fitting words that ranked lower by edit-cost/frequency alone.
-        fetch_limit = max(25, ctx.max_suggestions * 3) if use_reranker else ctx.max_suggestions
+        # Fetch a modest expanded pool only when contextual reranking is explicitly requested
+        fetch_limit = max(12, min(15, ctx.max_suggestions + 5)) if use_reranker else ctx.max_suggestions
 
         for sent in ctx.sentences:
             for tok in sent.words:
@@ -140,7 +139,7 @@ class TigrinyaSpellerRule(BaseRule):
             reranked = self.reranker.rerank_batch(
                 [q for _, q in pending_rerank],
                 is_valid_word=lambda cand: self.speller.is_correct(cand, ignore_words=ctx.ignore_words),
-                mask_top_k=10,
+                mask_top_k=5,
             )
             if reranked:
                 self.last_rerank_used = True

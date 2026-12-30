@@ -13,7 +13,7 @@ _SKIP_CLOSED_WORDS: Set[str] = {
     "እቲ", "እታ", "እቶም", "እተን", "እዚ", "እዛ", "እዞም", "እዘን", "ንሱ", "ንሳ", "ንሶም", "ንሰን",
     "ኣነ", "ንሕና", "ንስኻ", "ንስኺ", "ግን", "ግና", "ወይ", "ከኣ", "ድማ", "እውን", "ጥራይ", "ኩሉ", "ኵሉ",
 }
-_MAX_SLOTS_PER_DOC = 16
+_MAX_SLOTS_PER_DOC = 6
 
 
 class ContextConfusionRule(BaseRule):
@@ -52,7 +52,7 @@ class ContextConfusionRule(BaseRule):
                 if not self.speller.in_dfa(w):
                     continue
 
-                neighbors = self.speller._beam_suggest(w, max_cost=0.85, max_pops=2500, max_cands=6)
+                neighbors = self.speller._beam_suggest(w, max_cost=0.75, max_pops=1200, max_cands=4)
                 close_alts = [(cand, cost) for cand, cost in neighbors.items() if cand != w and cost > 0.0]
                 if not close_alts:
                     continue
@@ -86,7 +86,7 @@ class ContextConfusionRule(BaseRule):
                     "right_context": right_ctx,
                     "candidates": cands,
                     "edit_cost_weight": self.reranker.edit_cost_weight,
-                    "mask_top_k": 5,
+                    "mask_top_k": 0,
                 }
             )
 

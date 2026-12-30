@@ -237,9 +237,12 @@ def test_apostrophe_clitics_and_contractions(pipeline: TigrinyaPipeline):
 def test_tiroberta_reranker_and_fallback():
     captured = {}
 
+    calls = {"count": 0}
+
     def handler(request: httpx.Request) -> httpx.Response:
         import json
 
+        calls["count"] += 1
         body = json.loads(request.content.decode("utf-8"))
         captured["items"] = body["items"]
         # Flip order so "ፈረስ" ranks ahead of "ፋራስ" based on sentence context
@@ -267,17 +270,27 @@ def test_tiroberta_reranker_and_fallback():
     )
     pipe = TigrinyaPipeline(settings.data_dir, speller=speller, tagger=tagger, reranker=reranker)
 
-    matches = pipe.check("ሓደ ሰብኣይ ፋርስ ይጋልብ ኣሎ።")
+    # Default use_context=False acts as if TiRoBERTa does not exist (0 HTTP calls, keeps DFA/freq order)
+    default_m = pipe.check("ሓደ ሰብኣይ ፋርስ ይጋልብ ኣሎ።")
+    assert [m for m in default_m if m.rule_id == "MORFOLOGIK_RULE_TI"][0].replacements[0] == "ፋራስ"
+    assert not pipe.last_context_rerank_used
+    assert calls["count"] == 0
+
+    # Explicit use_context=True calls reranker and ranks "ፈረስ" #1 in context
+    matches = pipe.check("ሓደ ሰብኣይ ፋርስ ይጋልብ ኣሎ።", use_context=True)
     sp_m = [m for m in matches if m.rule_id == "MORFOLOGIK_RULE_TI"]
     assert len(sp_m) == 1
     assert sp_m[0].replacements[0] == "ፈረስ"
+    assert calls["count"] > 0
     assert "ሓደ ሰብኣይ" in captured["items"][0]["left_context"]
     assert "ይጋልብ ኣሎ።" in captured["items"][0]["right_context"]
 
     # Per-request toggle: use_context=False bypasses reranker and keeps DFA/freq order
+    prev_calls = calls["count"]
     no_ctx_m = pipe.check("ሓደ ሰብኣይ ፋርስ ይጋልብ ኣሎ።", use_context=False)
     assert [m for m in no_ctx_m if m.rule_id == "MORFOLOGIK_RULE_TI"][0].replacements[0] == "ፋራስ"
     assert not pipe.last_context_rerank_used
+    assert calls["count"] == prev_calls
 
     # Graceful fallback when tiroberta-api returns 503
     down_reranker = TiRoBERTaReranker(
@@ -288,7 +301,7 @@ def test_tiroberta_reranker_and_fallback():
         ),
     )
     pipe_down = TigrinyaPipeline(settings.data_dir, speller=speller, tagger=tagger, reranker=down_reranker)
-    fallback_m = pipe_down.check("ሓደ ሰብኣይ ፋርስ ይጋልብ ኣሎ።")
+    fallback_m = pipe_down.check("ሓደ ሰብኣይ ፋርስ ይጋልብ ኣሎ።", use_context=True)
     assert [m for m in fallback_m if m.rule_id == "MORFOLOGIK_RULE_TI"][0].replacements[0] == "ፋራስ"
 
 
@@ -338,18 +351,21 @@ def test_tiroberta_mask_candidates_and_real_word_confusion():
     )
     pipe = TigrinyaPipeline(settings.data_dir, speller=speller, tagger=tagger, reranker=reranker)
 
-    # 1. Misspelled ሕርትር gets ኤርትራ from LLM mask_predictions (#1), while distant ኢትዮጵያ is excluded
-    m_spell = pipe.check("ከተማ ኣስመራ ኣብ ሃገረ ሕርትር ትርከብ።")
+    # 1. Misspelled ሕርትር gets ኤርትራ from LLM mask_predictions (#1) when use_context=True
+    m_spell = pipe.check("ከተማ ኣስመራ ኣብ ሃገረ ሕርትር ትርከብ።", use_context=True)
     sp_hits = [m for m in m_spell if m.rule_id == "MORFOLOGIK_RULE_TI"]
     assert len(sp_hits) == 1
     assert sp_hits[0].replacements[0] == "ኤርትራ"
     assert "ኢትዮጵያ" not in sp_hits[0].replacements
 
-    # 2. Misplaced valid word ፋራስ flagged by TI_CONTEXT_CONFUSION when use_context=True, silent when False
+    # 2. Misplaced valid word ፋራስ flagged by TI_CONTEXT_CONFUSION when use_context=True, silent by default / False
     m_ctx = pipe.check("ሓደ ሰብኣይ ፋራስ ይጋልብ ኣሎ።", use_context=True)
     ctx_hits = [m for m in m_ctx if m.rule_id == "TI_CONTEXT_CONFUSION"]
     assert len(ctx_hits) == 1
     assert ctx_hits[0].replacements[0] == "ፈረስ"
+
+    m_default = pipe.check("ሓደ ሰብኣይ ፋራስ ይጋልብ ኣሎ።")
+    assert "TI_CONTEXT_CONFUSION" not in [m.rule_id for m in m_default]
 
     m_no_ctx = pipe.check("ሓደ ሰብኣይ ፋራስ ይጋልብ ኣሎ።", use_context=False)
     assert "TI_CONTEXT_CONFUSION" not in [m.rule_id for m in m_no_ctx]

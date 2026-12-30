@@ -5,6 +5,7 @@ from typing import Any, Dict, List, Optional
 from urllib.parse import parse_qsl
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import PlainTextResponse
 from sqlalchemy.orm import Session
 
@@ -192,7 +193,7 @@ def _run_pipeline_check(request: Request, params: Dict[str, Any], text: str, db:
     raw_ctx = params.get("useContext")
     if raw_ctx is None:
         raw_ctx = params.get("contextAware")
-    use_context = True if raw_ctx is None else str(raw_ctx).lower() in ("true", "1", "yes", "on")
+    use_context = False if raw_ctx is None else str(raw_ctx).lower() in ("true", "1", "yes", "on")
     pipeline: TigrinyaPipeline = request.app.state.pipeline
 
     raw_matches = pipeline.check(
@@ -221,7 +222,9 @@ async def check_text(request: Request, db: Session = Depends(get_db)) -> CheckRe
         raise HTTPException(status_code=400, detail="Missing 'text' or 'data' parameter")
 
     text = str(params["text"]) if has_text else _extract_text_from_data(params["data"])
-    lang_name, lang_code, raw_matches, context_used = _run_pipeline_check(request, params, text, db)
+    lang_name, lang_code, raw_matches, context_used = await run_in_threadpool(
+        _run_pipeline_check, request, params, text, db
+    )
 
     return CheckResponse(
         software=SoftwareInfo(name=settings.app_name, version=settings.app_version),
@@ -230,7 +233,7 @@ async def check_text(request: Request, db: Session = Depends(get_db)) -> CheckRe
             code=lang_code,
             detectedLanguage=DetectedLanguage(name=lang_name, code=lang_code, confidence=1.0),
         ),
-        matches=_serialize_matches(text, raw_matches),
+        matches=await run_in_threadpool(_serialize_matches, text, raw_matches),
         contextAware=context_used,
     )
 
@@ -244,7 +247,9 @@ async def check_html(request: Request, db: Session = Depends(get_db)) -> HtmlChe
         raise HTTPException(status_code=400, detail="Missing 'html' parameter")
 
     plain_text, nodes = extract_plain_from_html(str(raw_html))
-    lang_name, lang_code, raw_matches, context_used = _run_pipeline_check(request, params, plain_text, db)
+    lang_name, lang_code, raw_matches, context_used = await run_in_threadpool(
+        _run_pipeline_check, request, params, plain_text, db
+    )
 
     annotate = str(params.get("annotate", "true")).lower() in ("true", "1")
     words_map: Dict[str, List[str]] = {}
