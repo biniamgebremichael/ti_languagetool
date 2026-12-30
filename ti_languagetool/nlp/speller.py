@@ -287,7 +287,14 @@ class TigrinyaDFASpeller:
                             results.append(wrapped)
         return results
 
-    def _beam_suggest(self, word: str, max_cost: float, max_pops: int, max_cands: int) -> Dict[str, float]:
+    def _beam_suggest(
+        self,
+        word: str,
+        max_cost: float,
+        max_pops: int,
+        max_cands: int,
+        stop_after: Optional[int] = None,
+    ) -> Dict[str, float]:
         trans = self._trans
         is_final = self._is_final
         n = len(word)
@@ -318,6 +325,10 @@ class TigrinyaDFASpeller:
                     found[txt] = cost
                 if len(found) >= max_cands:
                     break
+                if stop_after is not None and len(found) >= stop_after:
+                    # Dijkstra pops in non-decreasing cost order: finish ties at this cost tier then stop
+                    if cost + 0.01 < max_cost:
+                        max_cost = cost + 0.01
 
             tmap = trans[st]
             if not tmap:
@@ -434,7 +445,12 @@ class TigrinyaDFASpeller:
         w = (word or "").strip()
         if not w or len(w) < 2:
             return []
-        ignore_key = frozenset(ignore_words) if ignore_words else frozenset()
+        if not ignore_words:
+            ignore_key = frozenset()
+        elif isinstance(ignore_words, frozenset):
+            ignore_key = ignore_words
+        else:
+            ignore_key = frozenset(ignore_words)
         return list(self._suggest_cached(w, max_suggestions, ignore_key))
 
     def _suggest_with_costs_uncached(
@@ -482,19 +498,31 @@ class TigrinyaDFASpeller:
                 candidates[lv] = 0.18
 
         # 2. Tigrinya-tuned DFA beam search (vowel/confusable/transposition/missing-char prioritized)
-        pass1 = self._beam_suggest(w, max_cost=1.25, max_pops=8000, max_cands=max_suggestions * 3)
+        pass1 = self._beam_suggest(
+            w,
+            max_cost=1.25,
+            max_pops=6000,
+            max_cands=max_suggestions * 2,
+            stop_after=max_suggestions,
+        )
         for cand, ccost in pass1.items():
             if cand not in candidates or ccost < candidates[cand]:
                 candidates[cand] = ccost
 
-        if len(candidates) < 2:
-            pass2 = self._beam_suggest(w, max_cost=2.05, max_pops=6000, max_cands=max_suggestions * 2)
+        if not candidates:
+            pass2 = self._beam_suggest(
+                w,
+                max_cost=2.05,
+                max_pops=2500,
+                max_cands=max_suggestions,
+                stop_after=min(5, max_suggestions),
+            )
             for cand, ccost in pass2.items():
                 if cand not in candidates or ccost < candidates[cand]:
                     candidates[cand] = ccost
 
         # 3. Guided clitic-aware DFA suggestions (only strip affixes present on `norm`)
-        if len(candidates) < 3:
+        if len(candidates) < 2:
             matched_prefixes = [pre for pre in (*_PROCLITIC_PREPS, "ዝ", "ኣይ") if norm.startswith(pre)]
             matched_suffixes = [enc for enc in _ALL_STRIPPABLE_ENCLITICS if norm.endswith(enc)]
             affix_pairs: List[Tuple[str, str]] = []
@@ -506,7 +534,7 @@ class TigrinyaDFASpeller:
                 stem = norm[len(pre) : len(norm) - len(enc)]
                 if len(stem) < 2:
                     continue
-                stem_hits = self._beam_suggest(stem, max_cost=1.0, max_pops=3500, max_cands=6)
+                stem_hits = self._beam_suggest(stem, max_cost=1.0, max_pops=2000, max_cands=6, stop_after=4)
                 for sc, scost in stem_hits.items():
                     wrapped = f"{pre}{sc}{enc}"
                     if wrapped == w or not self.in_dfa_or_clitic(wrapped):

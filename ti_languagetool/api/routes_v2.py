@@ -7,7 +7,6 @@ from urllib.parse import parse_qsl
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import PlainTextResponse
-from sqlalchemy.orm import Session
 
 from ..config import settings
 from ..db import repository
@@ -163,7 +162,7 @@ def _serialize_matches(text: str, raw_matches) -> List[MatchItem]:
     return items
 
 
-def _run_pipeline_check(request: Request, params: Dict[str, Any], text: str, db: Session):
+def _run_pipeline_check(request: Request, params: Dict[str, Any], text: str, db: Any):
     if len(text) > settings.max_text_length:
         raise HTTPException(
             status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
@@ -211,7 +210,7 @@ def _run_pipeline_check(request: Request, params: Dict[str, Any], text: str, db:
 
 
 @router.post("/check", response_model=CheckResponse)
-async def check_text(request: Request, db: Session = Depends(get_db)) -> CheckResponse:
+async def check_text(request: Request, db: Any = Depends(get_db)) -> CheckResponse:
     params = await _extract_params(request)
 
     has_text = params.get("text") is not None
@@ -239,7 +238,7 @@ async def check_text(request: Request, db: Session = Depends(get_db)) -> CheckRe
 
 
 @router.post("/check/html", response_model=HtmlCheckResponse)
-async def check_html(request: Request, db: Session = Depends(get_db)) -> HtmlCheckResponse:
+async def check_html(request: Request, db: Any = Depends(get_db)) -> HtmlCheckResponse:
     """Grammarly-style HTML document checker: preserves formatting tags and maps rule matches back to spans."""
     params = await _extract_params(request)
     raw_html = params.get("html")
@@ -284,7 +283,7 @@ def list_words(
     dicts: Optional[str] = Query(default=None),
     offset: int = Query(default=0, ge=0),
     limit: int = Query(default=10, ge=1, le=1000),
-    db: Session = Depends(get_db),
+    db: Any = Depends(get_db),
 ) -> WordsResponse:
     user = resolve_optional_user(request, db, username=username, api_key=apiKey)
     if user is None:
@@ -294,7 +293,7 @@ def list_words(
 
 
 @router.post("/words/add", response_model=WordAddResponse)
-async def add_word_endpoint(request: Request, db: Session = Depends(get_db)) -> WordAddResponse:
+async def add_word_endpoint(request: Request, db: Any = Depends(get_db)) -> WordAddResponse:
     params = await _extract_params(request)
     user = resolve_optional_user(request, db, username=params.get("username"), api_key=params.get("apiKey"))
     if user is None:
@@ -316,7 +315,7 @@ async def add_word_endpoint(request: Request, db: Session = Depends(get_db)) -> 
 
 
 @router.post("/words/delete", response_model=WordDeleteResponse)
-async def delete_word_endpoint(request: Request, db: Session = Depends(get_db)) -> WordDeleteResponse:
+async def delete_word_endpoint(request: Request, db: Any = Depends(get_db)) -> WordDeleteResponse:
     params = await _extract_params(request)
     user = resolve_optional_user(request, db, username=params.get("username"), api_key=params.get("apiKey"))
     if user is None:

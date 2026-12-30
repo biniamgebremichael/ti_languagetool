@@ -1,6 +1,6 @@
 """Pydantic schemas matching LanguageTool /v2/ JSON responses and /v1/ auth contracts."""
 
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Union
 from pydantic import BaseModel, Field
 
 
@@ -100,14 +100,35 @@ class LoginRequest(BaseModel):
 class AuthTokenResponse(BaseModel):
     access_token: str
     token_type: str = "bearer"
-    email: str
+    email: Optional[str] = None
+    username: Optional[str] = None
     api_key: str
+    is_guest: bool = False
+    email_verified: bool = True
+
+
+class RegisterResponse(BaseModel):
+    message: str
+    email: str
+    verification_required: bool = True
+    email_sent: bool = False
+
+
+class VerifyEmailRequest(BaseModel):
+    token: str = Field(min_length=8, max_length=256)
+
+
+class ResendVerificationRequest(BaseModel):
+    email: str = Field(min_length=3, max_length=191)
 
 
 class UserMeResponse(BaseModel):
-    id: int
-    email: str
+    id: Union[int, str]
+    email: Optional[str] = None
+    username: str
     api_key: str
+    is_guest: bool = False
+    email_verified: bool = False
 
 
 class GroupCreateRequest(BaseModel):

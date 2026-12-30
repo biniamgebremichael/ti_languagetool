@@ -1,8 +1,7 @@
 (() => {
   const cfg = window.TI_LT_CONFIG || {
     apiBase: "",
-    defaultLanguage: "ti",
-    defaultCredentials: { username: "test@lomitec.com", apiKey: "R387PDHCFEMWJ0NY" }
+    defaultLanguage: "ti"
   };
 
   const SAMPLE_HTML = `<h3>ኣስመራ</h3>
@@ -28,41 +27,90 @@
   function loadSavedAuth() {
     const token = localStorage.getItem("ti_lt_token");
     const email = localStorage.getItem("ti_lt_email");
+    const username = localStorage.getItem("ti_lt_username");
     const apiKey = localStorage.getItem("ti_lt_apikey");
-    if (token && email) {
-      return { loggedIn: true, token, email, apiKey };
+    const isGuest = localStorage.getItem("ti_lt_is_guest") === "true";
+    if (token && !isGuest && email) {
+      return { loggedIn: true, isGuest: false, token, email, username: email, apiKey };
+    }
+    if (token && isGuest) {
+      return { loggedIn: false, isGuest: true, token, email: null, username: username || "", apiKey: apiKey || "" };
     }
     return {
       loggedIn: false,
+      isGuest: true,
       token: null,
-      email: cfg.defaultCredentials.username,
-      apiKey: cfg.defaultCredentials.apiKey
+      email: null,
+      username: "",
+      apiKey: ""
     };
   }
 
   function authHeaders(extra = {}) {
     const headers = { ...extra };
-    if (state.user.loggedIn && state.user.token) {
+    if (state.user.token) {
       headers.Authorization = `Bearer ${state.user.token}`;
     }
     return headers;
   }
 
   function authPayloadFields() {
-    if (state.user.loggedIn && state.user.token) {
+    if (state.user.token) {
       return {};
     }
-    return {
-      username: state.user.email,
-      apiKey: state.user.apiKey
-    };
+    if (state.user.apiKey) {
+      return { apiKey: state.user.apiKey };
+    }
+    return {};
+  }
+
+  async function ensureGuestSession(forceNew = false) {
+    if (!forceNew && state.user.token) {
+      try {
+        const meRes = await fetch(`${cfg.apiBase}/v1/auth/me`, { headers: authHeaders() });
+        if (meRes.ok) {
+          const me = await meRes.json();
+          state.user.isGuest = Boolean(me.is_guest);
+          state.user.loggedIn = !me.is_guest;
+          state.user.email = me.email || null;
+          state.user.username = me.username || "";
+          state.user.apiKey = me.api_key || state.user.apiKey;
+          syncUserUI();
+          return;
+        }
+      } catch (_) {}
+      if (state.user.loggedIn) {
+        // Stored account token expired; clear and issue guest session below
+        localStorage.removeItem("ti_lt_token");
+        localStorage.removeItem("ti_lt_email");
+        localStorage.removeItem("ti_lt_username");
+        localStorage.removeItem("ti_lt_apikey");
+        localStorage.removeItem("ti_lt_is_guest");
+      }
+    }
+
+    try {
+      const res = await fetch(`${cfg.apiBase}/v1/auth/guest`, { method: "POST" });
+      if (!res.ok) return;
+      const data = await res.json();
+      localStorage.setItem("ti_lt_token", data.access_token);
+      localStorage.removeItem("ti_lt_email");
+      localStorage.setItem("ti_lt_username", data.username || "");
+      localStorage.setItem("ti_lt_apikey", data.api_key || "");
+      localStorage.setItem("ti_lt_is_guest", "true");
+      state.user = loadSavedAuth();
+      syncUserUI();
+    } catch (_) {}
   }
 
   function authQueryString() {
-    if (state.user.loggedIn && state.user.token) {
+    if (state.user.token) {
       return "";
     }
-    return `username=${encodeURIComponent(state.user.email)}&apiKey=${encodeURIComponent(state.user.apiKey)}`;
+    if (state.user.apiKey) {
+      return `apiKey=${encodeURIComponent(state.user.apiKey)}`;
+    }
+    return "";
   }
 
   function escapeHtml(s) {
@@ -560,16 +608,17 @@
     const logoutBtn = document.getElementById("logoutBtn");
     const ownerLbl = document.getElementById("dictOwnerLabel");
 
-    if (state.user.loggedIn) {
+    if (state.user.loggedIn && state.user.email) {
       badge.textContent = `Signed in: ${state.user.email}`;
       loginBtn.style.display = "none";
       logoutBtn.style.display = "inline-block";
+      if (ownerLbl) ownerLbl.textContent = state.user.email;
     } else {
-      badge.textContent = `Default key: ${state.user.email}`;
+      badge.textContent = "Guest session";
       loginBtn.style.display = "inline-block";
       logoutBtn.style.display = "none";
+      if (ownerLbl) ownerLbl.textContent = "Guest (temporary passwordless session)";
     }
-    if (ownerLbl) ownerLbl.textContent = state.user.email;
   }
 
   async function loadPersonalDictionary() {
@@ -625,20 +674,45 @@
     const email = document.getElementById("authEmail").value.trim();
     const password = document.getElementById("authPassword").value;
     const errEl = document.getElementById("authError");
+    const noticeEl = document.getElementById("authNotice");
+    const resendBtn = document.getElementById("resendVerifyBtn");
     errEl.textContent = "";
+    if (noticeEl) noticeEl.textContent = "";
+    if (resendBtn) resendBtn.style.display = "none";
+
+    const headers = { "Content-Type": "application/json" };
+    if (kind === "login" && state.user.isGuest && state.user.token) {
+      headers["X-Guest-Token"] = state.user.token;
+    }
+
     const res = await fetch(`${cfg.apiBase}/v1/auth/${kind}`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers,
       body: JSON.stringify({ email, password })
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
       errEl.textContent = data.detail || "Authentication failed";
+      if (res.status === 403 && resendBtn) {
+        resendBtn.style.display = "inline-block";
+      }
       return;
     }
+
+    if (kind === "register" && data.verification_required) {
+      if (noticeEl) {
+        noticeEl.textContent =
+          data.message || "Account created! Please verify your email address before logging in.";
+      }
+      if (resendBtn) resendBtn.style.display = "inline-block";
+      return;
+    }
+
     localStorage.setItem("ti_lt_token", data.access_token);
     localStorage.setItem("ti_lt_email", data.email);
+    localStorage.setItem("ti_lt_username", data.username || data.email);
     localStorage.setItem("ti_lt_apikey", data.api_key);
+    localStorage.setItem("ti_lt_is_guest", "false");
     state.user = loadSavedAuth();
     syncUserUI();
     closeModal("authModal");
@@ -646,12 +720,37 @@
     if (isAutoCheckEnabled()) await runHtmlCheck(false);
   };
 
+  window.resendVerificationEmail = async () => {
+    const email = document.getElementById("authEmail").value.trim();
+    const errEl = document.getElementById("authError");
+    const noticeEl = document.getElementById("authNotice");
+    errEl.textContent = "";
+    if (!email) {
+      errEl.textContent = "Enter your email address first.";
+      return;
+    }
+    const res = await fetch(`${cfg.apiBase}/v1/auth/resend-verification`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      errEl.textContent = data.detail || "Could not resend verification email";
+      return;
+    }
+    if (noticeEl) noticeEl.textContent = data.message || "Verification email sent.";
+  };
+
   window.logoutUser = async () => {
     localStorage.removeItem("ti_lt_token");
     localStorage.removeItem("ti_lt_email");
+    localStorage.removeItem("ti_lt_username");
     localStorage.removeItem("ti_lt_apikey");
+    localStorage.removeItem("ti_lt_is_guest");
     state.user = loadSavedAuth();
     syncUserUI();
+    await ensureGuestSession(true);
     await loadPersonalDictionary();
     if (isAutoCheckEnabled()) await runHtmlCheck(false);
   };
@@ -772,11 +871,23 @@
     });
   }
 
-  function initEditor() {
+  async function initEditor() {
     initAutoCheckToggle();
     initContextToggle();
     syncUserUI();
-    loadPersonalDictionary();
+
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("verified") === "1") {
+      if (window.history && window.history.replaceState) {
+        window.history.replaceState({}, document.title, window.location.pathname);
+      }
+      const noticeEl = document.getElementById("authNotice");
+      if (noticeEl) noticeEl.textContent = "Your email is verified! Please log in with your email and password.";
+      window.openAuthModal();
+    }
+
+    await ensureGuestSession();
+    await loadPersonalDictionary();
 
     if (typeof window.tinymce === "undefined") {
       initFallbackEditor();

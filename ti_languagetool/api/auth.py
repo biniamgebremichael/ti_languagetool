@@ -4,16 +4,15 @@ import hashlib
 import hmac
 import secrets
 from datetime import datetime, timedelta, timezone
-from typing import Optional
+from typing import Any, Optional
 
 import jwt
 from fastapi import Depends, HTTPException, Request, status
-from sqlalchemy.orm import Session
 
 from ..config import settings
 from ..db import repository
 from ..db.database import get_db
-from ..db.models import User
+from ..db.firestore_store import StoreUser
 
 
 def hash_password(password: str) -> str:
@@ -23,6 +22,8 @@ def hash_password(password: str) -> str:
 
 
 def verify_password(password: str, stored: str) -> bool:
+    if not stored:
+        return False
     if stored.startswith("pbkdf2_sha256$"):
         try:
             _, iters_s, salt, digest_hex = stored.split("$", 3)
@@ -33,29 +34,46 @@ def verify_password(password: str, stored: str) -> bool:
     return hmac.compare_digest(password, stored)
 
 
-def create_access_token(user: User) -> str:
+def create_access_token(user: StoreUser) -> str:
     exp = datetime.now(timezone.utc) + timedelta(minutes=settings.jwt_expire_minutes)
-    payload = {"sub": str(user.id), "email": user.email, "exp": exp}
+    payload = {
+        "sub": str(user.id),
+        "email": user.email,
+        "is_guest": bool(user.is_guest),
+        "exp": exp,
+    }
     return jwt.encode(payload, settings.jwt_secret, algorithm=settings.jwt_algorithm)
 
 
-def decode_bearer_user(token: str, db: Session) -> Optional[User]:
+def decode_bearer_user(token: str, db: Any) -> Optional[StoreUser]:
     try:
         payload = jwt.decode(token, settings.jwt_secret, algorithms=[settings.jwt_algorithm])
-        uid = int(payload["sub"])
+        uid = payload["sub"]
     except Exception:
         return None
     user = repository.get_user_by_id(db, uid)
+    if user is None or not user.is_active:
+        return None
     return user
+
+
+def try_decode_guest_user(request: Request, db: Any) -> Optional[StoreUser]:
+    raw = (request.headers.get("X-Guest-Token") or "").strip()
+    if not raw:
+        return None
+    user = decode_bearer_user(raw, db)
+    if user is not None and user.is_guest:
+        return user
+    return None
 
 
 def resolve_optional_user(
     request: Request,
-    db: Session,
+    db: Any,
     username: Optional[str] = None,
     api_key: Optional[str] = None,
-) -> Optional[User]:
-    """Authenticate via Bearer JWT OR LanguageTool username + apiKey."""
+) -> Optional[StoreUser]:
+    """Authenticate via Bearer JWT OR LanguageTool username + apiKey (or guest apiKey)."""
     auth_header = request.headers.get("Authorization", "")
     if auth_header.lower().startswith("bearer "):
         token = auth_header[7:].strip()
@@ -64,21 +82,28 @@ def resolve_optional_user(
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired bearer token")
         return user
 
-    if username or api_key:
-        if not (username and api_key):
+    uname = (username or "").strip()
+    key = (api_key or "").strip()
+    if uname or key:
+        if key and not uname:
+            user = repository.get_user_by_only_api_key(db, key)
+            if user is None or not user.is_active:
+                raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid apiKey")
+            return user
+        if not (uname and key):
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Both 'username' and 'apiKey' must be provided",
             )
-        user = repository.get_user_by_api_key(db, username, api_key)
-        if user is None:
+        user = repository.get_user_by_api_key(db, uname, key)
+        if user is None or not user.is_active:
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid username or apiKey")
         return user
 
     return None
 
 
-def require_bearer_user(request: Request, db: Session = Depends(get_db)) -> User:
+def require_bearer_user(request: Request, db: Any = Depends(get_db)) -> StoreUser:
     auth_header = request.headers.get("Authorization", "")
     if not auth_header.lower().startswith("bearer "):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Bearer token required")

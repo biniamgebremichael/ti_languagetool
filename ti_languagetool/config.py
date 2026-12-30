@@ -1,5 +1,6 @@
-"""Application configuration supporting both env vars and LanguageTool languagetool.config."""
+"""Application configuration supporting env vars, Cloud Run/Firestore, and languagetool.config."""
 
+import os
 from pathlib import Path
 from typing import Dict, Optional
 from urllib.parse import quote_plus
@@ -83,10 +84,23 @@ class Settings(BaseSettings):
     app_name: str = "Tigrinya LanguageTool API"
     app_version: str = "0.1.0"
     lt_config_file: Optional[Path] = None
+    db_backend: str = "auto"  # auto | firestore | sqlalchemy
     database_url: str = "sqlite:///./ti_languagetool.db"
+    firestore_project_id: Optional[str] = None
+    firestore_database: str = "(default)"
+    firestore_words_cache_ttl_sec: int = 30
     jwt_secret: str = "dev-secret-change-in-production-min-32-chars"
     jwt_algorithm: str = "HS256"
     jwt_expire_minutes: int = 10080
+
+    # Outbound email verification (Google SMTP or compatible relay)
+    smtp_host: str = "smtp.gmail.com"
+    smtp_port: int = 465
+    smtp_user: str = ""
+    smtp_password: str = ""
+    mail_from: str = ""
+    app_public_url: str = ""
+    email_verification_ttl_minutes: int = 1440
 
     data_dir: Path = PROJECT_ROOT / "data"
     max_text_length: int = 50000
@@ -94,6 +108,17 @@ class Settings(BaseSettings):
     cors_allow_origins: str = "*"
     tiroberta_api_url: Optional[str] = None
     tiroberta_timeout_seconds: float = 2.5
+
+    def resolve_db_backend(self, database_url_override: Optional[str] = None) -> str:
+        """Return 'firestore' or 'sqlalchemy' based on explicit config or Cloud Run env."""
+        if database_url_override and self.db_backend.lower() != "firestore":
+            return "sqlalchemy"
+        explicit = (self.db_backend or "auto").strip().lower()
+        if explicit in ("firestore", "sqlalchemy"):
+            return explicit
+        if os.getenv("K_SERVICE") or self.firestore_project_id:
+            return "firestore"
+        return "sqlalchemy"
 
     def apply_lt_config(self, config_path: Optional[Path] = None) -> "Settings":
         """Overlay settings from languagetool.config when present."""
@@ -107,7 +132,7 @@ class Settings(BaseSettings):
             self.max_text_length = int(props["maxTextLengthAnonymous"])
         if "tirobertaApiUrl" in props and not self.tiroberta_api_url:
             self.tiroberta_api_url = props["tirobertaApiUrl"]
-        if "dbUrl" in props:
+        if "dbUrl" in props and not os.getenv("DATABASE_URL") and self.resolve_db_backend() != "firestore":
             self.database_url = jdbc_to_sqlalchemy_url(
                 props["dbUrl"],
                 username=props.get("dbUsername"),

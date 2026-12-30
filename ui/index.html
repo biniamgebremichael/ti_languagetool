@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Tigrinya Grammar &amp; Spelling Editor — ti_languagetool</title>
-  <link rel="stylesheet" href="/ui/styles.css" />
+  <link rel="stylesheet" href="styles.css" />
   <!-- Self-contained TinyMCE 5 (no Cloud API key required) -->
   <script src="https://cdn.jsdelivr.net/npm/tinymce@5.10.9/tinymce.min.js" referrerpolicy="origin"></script>
 </head>
@@ -15,7 +15,7 @@
       <h1>Tigrinya Spelling &amp; Grammar Editor</h1>
     </div>
     <div class="nav-actions">
-      <span id="accountBadge" class="pill">Using default key: test@lomitec.com</span>
+      <span id="accountBadge" class="pill">Guest session</span>
       <button class="btn btn-dark btn-sm" onclick="openDictModal()">Accepted Dictionary (<span id="dictCount">0</span>)</button>
       <button id="authNavBtn" class="btn btn-primary btn-sm" onclick="openAuthModal()">Log In / Register</button>
       <button id="logoutBtn" class="btn btn-dark btn-sm" style="display:none" onclick="logoutUser()">Log Out</button>
@@ -88,7 +88,7 @@
     <div class="modal">
       <h3>Account (Personal Dictionary)</h3>
       <p style="font-size:0.85rem;color:#64748b;margin-top:0">
-        Sign in or create an account to save your own personal accepted dictionary. Without logging in, the editor uses the default credentials (<code>test@lomitec.com</code>).
+        Sign in or create an account to keep your personal dictionary across devices. New accounts must be verified by email before logging in. Without logging in, a temporary passwordless guest session is active.
       </p>
       <div class="form-field">
         <label for="authEmail">Email</label>
@@ -98,8 +98,10 @@
         <label for="authPassword">Password (min 6 chars)</label>
         <input id="authPassword" type="password" placeholder="••••••••" />
       </div>
+      <div id="authNotice" style="color:#16a34a;font-size:0.83rem;margin-bottom:0.4rem"></div>
       <div id="authError" style="color:#ef4444;font-size:0.83rem;margin-bottom:0.6rem"></div>
-      <div class="toolbar-group" style="justify-content:flex-end">
+      <div class="toolbar-group" style="justify-content:flex-end;flex-wrap:wrap">
+        <button id="resendVerifyBtn" type="button" class="btn btn-secondary btn-sm" style="display:none;margin-right:auto" onclick="resendVerificationEmail()">Resend Verification</button>
         <button class="btn btn-secondary btn-sm" onclick="closeModal('authModal')">Cancel</button>
         <button class="btn btn-secondary btn-sm" onclick="submitAuth('register')">Create Account</button>
         <button class="btn btn-primary btn-sm" onclick="submitAuth('login')">Log In</button>
@@ -112,7 +114,7 @@
     <div class="modal">
       <h3>Accepted Personal Dictionary</h3>
       <p style="font-size:0.83rem;color:#64748b;margin-top:0">
-        Active account: <strong id="dictOwnerLabel">test@lomitec.com</strong>
+        Active account: <strong id="dictOwnerLabel">Guest session</strong>
       </p>
       <div class="toolbar-group">
         <input id="dictNewWord" type="text" placeholder="ቃል ወስኽ (Add word)..." style="flex:1;padding:0.45rem 0.65rem;border:1px solid var(--border);border-radius:8px" />
@@ -139,7 +141,7 @@
     </div>
   </div>
 
-  <script src="/ui/config.js"></script>
-  <script src="/ui/app.js"></script>
+  <script src="config.js"></script>
+  <script src="app.js"></script>
 </body>
 </html>

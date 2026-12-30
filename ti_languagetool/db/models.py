@@ -1,7 +1,7 @@
 """Database ORM models 100% compatible with Java LanguageTool's `users` and `ignore_words` tables."""
 
 from datetime import datetime, timezone
-from sqlalchemy import Column, DateTime, ForeignKey, Integer, String, UniqueConstraint
+from sqlalchemy import Boolean, Column, DateTime, ForeignKey, Integer, String, UniqueConstraint
 from sqlalchemy.orm import relationship
 
 from .database import Base
@@ -12,14 +12,28 @@ def _utcnow_naive() -> datetime:
 
 
 class User(Base):
-    """Matches Java LanguageTool's `users(id, email, password, api_key)` schema."""
+    """Matches Java LanguageTool's `users(id, email, password, api_key)` schema (email nullable for guests)."""
 
     __tablename__ = "users"
 
     id = Column(Integer, primary_key=True, autoincrement=True)
-    email = Column(String(191), unique=True, nullable=False, index=True)
-    password = Column(String(191), nullable=False)
+    email = Column(String(191), unique=True, nullable=True, index=True)
+    password = Column(String(191), nullable=False, default="")
     api_key = Column(String(64), unique=True, nullable=True, index=True)
+
+
+class UserAuthState(Base):
+    """Extended verification and guest status kept in a companion table for legacy DB compatibility."""
+
+    __tablename__ = "user_auth_states"
+
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    is_guest = Column(Boolean, default=False, nullable=False)
+    is_active = Column(Boolean, default=True, nullable=False)
+    email_verified = Column(Boolean, default=True, nullable=False)
+    verification_token_hash = Column(String(128), nullable=True, index=True)
+    verification_expires_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=_utcnow_naive, nullable=False)
 
 
 class IgnoreWord(Base):
