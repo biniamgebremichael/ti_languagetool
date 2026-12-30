@@ -54,6 +54,7 @@ class TigrinyaPipeline:
         *,
         ignore_words: Optional[AbstractSet[str]] = None,
         max_suggestions: int = 10,
+        use_context: bool = True,
         enabled_rules: Optional[Iterable[str]] = None,
         disabled_rules: Optional[Iterable[str]] = None,
         enabled_categories: Optional[Iterable[str]] = None,
@@ -71,6 +72,7 @@ class TigrinyaPipeline:
             sentences=sentences,
             ignore_words=frozenset(ignore_words or ()),
             max_suggestions=max_suggestions,
+            use_context=use_context,
         )
         active_rules = self.registry.select_rules(
             enabled_rules=enabled_rules,
@@ -86,3 +88,8 @@ class TigrinyaPipeline:
 
         matches.sort(key=lambda m: (m.offset, m.length, m.rule_id))
         return matches
+
+    @property
+    def last_context_rerank_used(self) -> bool:
+        speller_rule = self.registry.rules[0] if self.registry.rules else None
+        return bool(getattr(speller_rule, "last_rerank_used", False))

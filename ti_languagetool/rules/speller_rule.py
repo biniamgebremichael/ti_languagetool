@@ -19,10 +19,16 @@ class TigrinyaSpellerRule(BaseRule):
     def __init__(self, speller: TigrinyaDFASpeller, reranker: Optional[TiRoBERTaReranker] = None):
         self.speller = speller
         self.reranker = reranker
+        self.last_rerank_used: bool = False
 
     def check(self, ctx: RuleContext) -> List[RuleMatch]:
+        self.last_rerank_used = False
         matches: List[RuleMatch] = []
         pending_rerank: List[Tuple[int, RerankQuery]] = []
+        use_reranker = bool(ctx.use_context and self.reranker and self.reranker.enabled)
+        # Fetch a wider candidate pool when contextual reranking is active so the LM can
+        # promote contextually fitting words that ranked lower by edit-cost/frequency alone.
+        fetch_limit = max(25, ctx.max_suggestions * 3) if use_reranker else ctx.max_suggestions
 
         for sent in ctx.sentences:
             for tok in sent.words:
@@ -80,7 +86,7 @@ class TigrinyaSpellerRule(BaseRule):
 
                 cands_with_costs = self.speller.suggest_with_costs(
                     w,
-                    max_suggestions=ctx.max_suggestions,
+                    max_suggestions=fetch_limit,
                     ignore_words=ctx.ignore_words,
                 )
                 match_idx = len(matches)
@@ -95,11 +101,11 @@ class TigrinyaSpellerRule(BaseRule):
                         short_message="ናይ ኣጸሓሕፋ ጌጋ",
                         offset=tok.start,
                         length=tok.end - tok.start,
-                        replacements=[cand for cand, _ in cands_with_costs],
+                        replacements=[cand for cand, _ in cands_with_costs[: ctx.max_suggestions]],
                     )
                 )
 
-                if self.reranker and self.reranker.enabled and len(cands_with_costs) >= 2:
+                if use_reranker and len(cands_with_costs) >= 2:
                     left_ctx = sent.text[: tok.start - sent.start]
                     right_ctx = sent.text[tok.end - sent.start :]
                     pending_rerank.append(
@@ -116,6 +122,7 @@ class TigrinyaSpellerRule(BaseRule):
         if pending_rerank and self.reranker:
             reranked = self.reranker.rerank_batch([q for _, q in pending_rerank])
             if reranked:
+                self.last_rerank_used = True
                 for (match_idx, _), new_sugs in zip(pending_rerank, reranked):
                     matches[match_idx].replacements = new_sugs[: ctx.max_suggestions]
 

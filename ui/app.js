@@ -144,6 +144,26 @@
     state.debounceTimer = setTimeout(() => runHtmlCheck(false), 750);
   }
 
+  function isContextEnabled() {
+    const el = document.getElementById("contextCheckToggle");
+    return el ? el.checked : true;
+  }
+
+  function updateContextBadge(contextUsed, requested) {
+    const badge = document.getElementById("contextBadge");
+    if (!badge) return;
+    if (!requested) {
+      badge.textContent = "Context AI: Off";
+      badge.style.color = "#64748b";
+    } else if (contextUsed) {
+      badge.textContent = "Context AI: Active (TiRoBERTa)";
+      badge.style.color = "#059669";
+    } else {
+      badge.textContent = "Context AI: On (DFA mode)";
+      badge.style.color = "#0284c7";
+    }
+  }
+
   async function runHtmlCheck(manual) {
     hidePopover();
     const html = getCleanHtml();
@@ -155,6 +175,7 @@
       return;
     }
 
+    const useContext = isContextEnabled();
     const t0 = performance.now();
     statusEl.textContent = "Checking Tigrinya spelling & grammar...";
 
@@ -166,6 +187,7 @@
           html,
           language: cfg.defaultLanguage,
           annotate: true,
+          useContext,
           ...authPayloadFields()
         })
       });
@@ -179,6 +201,7 @@
       const data = await res.json();
       state.matches = data.matches || [];
       state.plainText = data.plainText || "";
+      updateContextBadge(Boolean(data.contextAware), useContext);
 
       // In manual mode or when editor is not focused, apply inline underlines immediately
       const editorHasFocus = state.editor ? state.editor.hasFocus() : document.activeElement === state.fallbackEl;
@@ -538,7 +561,21 @@
     runHtmlCheck(true);
   }
 
+  function initContextToggle() {
+    const toggle = document.getElementById("contextCheckToggle");
+    if (!toggle) return;
+    const saved = localStorage.getItem("ti_lt_use_context");
+    toggle.checked = saved === null ? true : saved === "true";
+    updateContextBadge(false, toggle.checked);
+    toggle.addEventListener("change", () => {
+      localStorage.setItem("ti_lt_use_context", String(toggle.checked));
+      updateContextBadge(false, toggle.checked);
+      runHtmlCheck(true);
+    });
+  }
+
   function initEditor() {
+    initContextToggle();
     syncUserUI();
     loadPersonalDictionary();
 

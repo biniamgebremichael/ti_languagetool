@@ -66,6 +66,7 @@ class CheckResponse(BaseModel):
     warnings: dict = Field(default_factory=lambda: {"incompleteResults": False})
     language: LanguageInfo
     matches: List[MatchItem]
+    contextAware: Optional[bool] = None
 
 
 class HtmlCheckResponse(CheckResponse):

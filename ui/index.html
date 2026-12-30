@@ -34,6 +34,10 @@
           <button class="btn btn-secondary btn-sm" onclick="clearEditor()">Clear</button>
         </div>
         <div class="toolbar-group">
+          <label class="toggle-label" title="Use TiRoBERTa AI model to rank spelling suggestions by sentence context">
+            <input id="contextCheckToggle" type="checkbox" checked />
+            Context-aware AI suggestions
+          </label>
           <label class="toggle-label">
             <input id="autoCheckToggle" type="checkbox" checked />
             Auto-check while typing/pasting
@@ -47,7 +51,7 @@
 
       <div class="editor-footer">
         <span id="checkStatus">Ready — paste formatted text from Word, Google Docs, or the web.</span>
-        <span>Endpoint: <code>POST /v2/check/html</code></span>
+        <span><span id="contextBadge" style="margin-right:0.75rem;font-weight:600">Context AI: On</span>Endpoint: <code>POST /v2/check/html</code></span>
       </div>
     </section>
 

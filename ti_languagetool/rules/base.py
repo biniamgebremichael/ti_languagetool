@@ -13,6 +13,7 @@ class RuleContext:
     sentences: List[Sentence]
     ignore_words: AbstractSet[str] = field(default_factory=frozenset)
     max_suggestions: int = 10
+    use_context: bool = True
 
 
 @dataclass

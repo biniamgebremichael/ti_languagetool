@@ -269,6 +269,11 @@ def test_tiroberta_reranker_and_fallback():
     assert "ሓደ ሰብኣይ" in captured["items"][0]["left_context"]
     assert "ይጋልብ ኣሎ።" in captured["items"][0]["right_context"]
 
+    # Per-request toggle: use_context=False bypasses reranker and keeps DFA/freq order
+    no_ctx_m = pipe.check("ሓደ ሰብኣይ ፋርስ ይጋልብ ኣሎ።", use_context=False)
+    assert [m for m in no_ctx_m if m.rule_id == "MORFOLOGIK_RULE_TI"][0].replacements[0] == "ፋራስ"
+    assert not pipe.last_context_rerank_used
+
     # Graceful fallback when tiroberta-api returns 503
     down_reranker = TiRoBERTaReranker(
         "http://tiroberta-api:8000",
