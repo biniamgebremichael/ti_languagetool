@@ -10,7 +10,14 @@ from pathlib import Path
 from typing import AbstractSet, Callable, Dict, List, Optional, Set, Tuple
 
 from .clitics import ALLOWED_ENCLITICS, split_apostrophe_token
-from .geez import ETHIOPIC_WORD_RE, geez_sub_cost, labiovelar_variants, normalize_geez
+from .geez import (
+    ETHIOPIC_WORD_RE,
+    LOW_COST_SUB_NEIGHBORS,
+    LOW_COST_SUB_SETS,
+    geez_sub_cost,
+    labiovelar_variants,
+    normalize_geez,
+)
 
 _PROCLITIC_PREPS = ("ን", "ብ")
 _NOMINAL_ENCLITICS = ("ን", "ውን", "ስ", "ዶ")
@@ -284,17 +291,25 @@ class TigrinyaDFASpeller:
         trans = self._trans
         is_final = self._is_final
         n = len(word)
+        stride = n + 1
 
-        best_visited: Dict[Tuple[int, int], float] = {(self._init_id, 0): 0.0}
+        heappop = heapq.heappop
+        heappush = heapq.heappush
+        best_visited: Dict[int, float] = {self._init_id * stride: 0.0}
+        best_get = best_visited.get
         found: Dict[str, float] = {}
         heap: List[Tuple[float, int, int, str]] = [(0.0, 0, self._init_id, "")]
         pops = 0
 
+        low_sets = LOW_COST_SUB_SETS
+        low_neighbors_map = LOW_COST_SUB_NEIGHBORS
+        empty_fs: frozenset = frozenset()
+
         while heap and pops < max_pops:
-            cost, pos, st, txt = heapq.heappop(heap)
+            cost, pos, st, txt = heappop(heap)
             if cost > max_cost:
                 break
-            if cost > best_visited.get((st, pos), 999.0):
+            if cost > best_get(st * stride + pos, 999.0):
                 continue
             pops += 1
 
@@ -305,57 +320,93 @@ class TigrinyaDFASpeller:
                     break
 
             tmap = trans[st]
+            if not tmap:
+                if pos < n:
+                    del_cost = 0.45 if (pos > 0 and word[pos] == word[pos - 1]) else 0.85
+                    nc = cost + del_cost
+                    if nc <= max_cost:
+                        k = st * stride + pos + 1
+                        if nc < best_get(k, 999.0):
+                            best_visited[k] = nc
+                            heappush(heap, (nc, pos + 1, st, txt))
+                continue
 
             if pos < n:
                 wch = word[pos]
-                exact_nxt = tmap.get(wch)
+                tmap_get = tmap.get
+                exact_nxt = tmap_get(wch)
                 if exact_nxt is not None:
-                    k = (exact_nxt, pos + 1)
-                    if cost < best_visited.get(k, 999.0):
+                    k = exact_nxt * stride + pos + 1
+                    if cost < best_get(k, 999.0):
                         best_visited[k] = cost
-                        heapq.heappush(heap, (cost, pos + 1, exact_nxt, txt + wch))
+                        heappush(heap, (cost, pos + 1, exact_nxt, txt + wch))
 
                 # Substitutions: vowel order (0.20), Fidel confusable (0.20), other consonant (1.15)
-                for ach, anxt in tmap.items():
-                    if ach == wch:
-                        continue
-                    nc = cost + geez_sub_cost(wch, ach)
-                    if nc <= max_cost:
-                        k = (anxt, pos + 1)
-                        if nc < best_visited.get(k, 999.0):
+                if cost + 1.15 <= max_cost:
+                    low_set = low_sets.get(wch, empty_fs)
+                    nc_low = cost + 0.20
+                    nc_high = cost + 1.15
+                    next_pos = pos + 1
+                    for ach, anxt in tmap.items():
+                        if ach == wch:
+                            continue
+                        nc = nc_low if ach in low_set else nc_high
+                        k = anxt * stride + next_pos
+                        if nc < best_get(k, 999.0):
                             best_visited[k] = nc
-                            heapq.heappush(heap, (nc, pos + 1, anxt, txt + ach))
+                            heappush(heap, (nc, next_pos, anxt, txt + ach))
+                elif cost + 0.20 <= max_cost:
+                    nc_low = cost + 0.20
+                    next_pos = pos + 1
+                    low_neighbors = low_neighbors_map.get(wch, ())
+                    if low_neighbors:
+                        if len(tmap) <= len(low_neighbors):
+                            low_set = low_sets.get(wch, empty_fs)
+                            for ach, anxt in tmap.items():
+                                if ach in low_set:
+                                    k = anxt * stride + next_pos
+                                    if nc_low < best_get(k, 999.0):
+                                        best_visited[k] = nc_low
+                                        heappush(heap, (nc_low, next_pos, anxt, txt + ach))
+                        else:
+                            for ach in low_neighbors:
+                                anxt = tmap_get(ach)
+                                if anxt is not None:
+                                    k = anxt * stride + next_pos
+                                    if nc_low < best_get(k, 999.0):
+                                        best_visited[k] = nc_low
+                                        heappush(heap, (nc_low, next_pos, anxt, txt + ach))
 
                 # Deletion of extra / repeated character
-                del_cost = 0.45 if (pos > 0 and wch == word[pos - 1]) else 0.85
-                nc = cost + del_cost
-                if nc <= max_cost:
-                    k = (st, pos + 1)
-                    if nc < best_visited.get(k, 999.0):
-                        best_visited[k] = nc
-                        heapq.heappush(heap, (nc, pos + 1, st, txt))
+                if cost + 0.45 <= max_cost:
+                    del_cost = 0.45 if (pos > 0 and wch == word[pos - 1]) else 0.85
+                    nc = cost + del_cost
+                    if nc <= max_cost:
+                        k = st * stride + pos + 1
+                        if nc < best_get(k, 999.0):
+                            best_visited[k] = nc
+                            heappush(heap, (nc, pos + 1, st, txt))
 
                 # Adjacent transposition (reordered characters)
-                if pos + 1 < n and word[pos] != word[pos + 1]:
-                    s1 = tmap.get(word[pos + 1])
+                if cost + 0.55 <= max_cost and pos + 1 < n and wch != word[pos + 1]:
+                    s1 = tmap_get(word[pos + 1])
                     if s1 is not None:
-                        s2 = trans[s1].get(word[pos])
+                        s2 = trans[s1].get(wch)
                         if s2 is not None:
                             nc = cost + 0.55
-                            if nc <= max_cost:
-                                k = (s2, pos + 2)
-                                if nc < best_visited.get(k, 999.0):
-                                    best_visited[k] = nc
-                                    heapq.heappush(heap, (nc, pos + 2, s2, txt + word[pos + 1] + word[pos]))
+                            k = s2 * stride + pos + 2
+                            if nc < best_get(k, 999.0):
+                                best_visited[k] = nc
+                                heappush(heap, (nc, pos + 2, s2, txt + word[pos + 1] + wch))
 
             # Insertion (missing character)
-            if cost + 0.85 <= max_cost:
+            nc_ins = cost + 0.85
+            if nc_ins <= max_cost:
                 for ach, anxt in tmap.items():
-                    nc = cost + 0.85
-                    k = (anxt, pos)
-                    if nc < best_visited.get(k, 999.0):
-                        best_visited[k] = nc
-                        heapq.heappush(heap, (nc, pos, anxt, txt + ach))
+                    k = anxt * stride + pos
+                    if nc_ins < best_get(k, 999.0):
+                        best_visited[k] = nc_ins
+                        heappush(heap, (nc_ins, pos, anxt, txt + ach))
 
         return found
 
@@ -431,19 +482,19 @@ class TigrinyaDFASpeller:
                 candidates[lv] = 0.18
 
         # 2. Tigrinya-tuned DFA beam search (vowel/confusable/transposition/missing-char prioritized)
-        pass1 = self._beam_suggest(w, max_cost=1.25, max_pops=12000, max_cands=max_suggestions * 4)
+        pass1 = self._beam_suggest(w, max_cost=1.25, max_pops=8000, max_cands=max_suggestions * 3)
         for cand, ccost in pass1.items():
             if cand not in candidates or ccost < candidates[cand]:
                 candidates[cand] = ccost
 
-        if len(candidates) < 3:
-            pass2 = self._beam_suggest(w, max_cost=2.15, max_pops=18000, max_cands=max_suggestions * 3)
+        if len(candidates) < 2:
+            pass2 = self._beam_suggest(w, max_cost=2.05, max_pops=6000, max_cands=max_suggestions * 2)
             for cand, ccost in pass2.items():
                 if cand not in candidates or ccost < candidates[cand]:
                     candidates[cand] = ccost
 
         # 3. Guided clitic-aware DFA suggestions (only strip affixes present on `norm`)
-        if len(candidates) < max_suggestions:
+        if len(candidates) < 3:
             matched_prefixes = [pre for pre in (*_PROCLITIC_PREPS, "ዝ", "ኣይ") if norm.startswith(pre)]
             matched_suffixes = [enc for enc in _ALL_STRIPPABLE_ENCLITICS if norm.endswith(enc)]
             affix_pairs: List[Tuple[str, str]] = []
@@ -455,7 +506,7 @@ class TigrinyaDFASpeller:
                 stem = norm[len(pre) : len(norm) - len(enc)]
                 if len(stem) < 2:
                     continue
-                stem_hits = self._beam_suggest(stem, max_cost=1.0, max_pops=6000, max_cands=8)
+                stem_hits = self._beam_suggest(stem, max_cost=1.0, max_pops=3500, max_cands=6)
                 for sc, scost in stem_hits.items():
                     wrapped = f"{pre}{sc}{enc}"
                     if wrapped == w or not self.in_dfa_or_clitic(wrapped):

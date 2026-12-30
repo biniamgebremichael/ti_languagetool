@@ -47,6 +47,29 @@ for _grp in CONFUSABLE_GROUPS:
     for _ch in _grp:
         CONFUSABLE_MAP.setdefault(_ch, set()).update(_grp)
 
+# Precomputed 0.20-cost substitution neighbors per Fidel character (confusables + vowel-order series).
+# Avoids calling geez_sub_cost() across all ~150+ outgoing DFA transitions inside beam search.
+LOW_COST_SUB_SETS: Dict[str, frozenset] = {}
+LOW_COST_SUB_NEIGHBORS: Dict[str, Tuple[str, ...]] = {}
+
+
+def _init_low_cost_tables() -> None:
+    all_chars = set(CONFUSABLE_MAP.keys()) | {chr(cp) for cp in range(0x1200, 0x1358)}
+    for ch in all_chars:
+        neighbors: Set[str] = set(CONFUSABLE_MAP.get(ch, ()))
+        oc = ord(ch)
+        if 0x1200 <= oc <= 0x1357:
+            base = 0x1200 + ((oc - 0x1200) // 8) * 8
+            for k in range(8):
+                neighbors.add(chr(base + k))
+        neighbors.discard(ch)
+        if neighbors:
+            LOW_COST_SUB_SETS[ch] = frozenset(neighbors)
+            LOW_COST_SUB_NEIGHBORS[ch] = tuple(sorted(neighbors))
+
+
+_init_low_cost_tables()
+
 
 def normalize_geez(text: str) -> str:
     """Normalize archaic Ge'ez letters (ኅ/ሠ/ፀ) and smart apostrophes."""
