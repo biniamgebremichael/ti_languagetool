@@ -1,25 +1,4 @@
 services:
-  api:
-    build:
-      context: .
-      dockerfile: Dockerfile
-    container_name: ti_languagetool_api
-    restart: unless-stopped
-    depends_on:
-      - tiroberta-api
-    environment:
-      LT_CONFIG_FILE: "/app/languagetool.config"
-      TIROBERTA_API_URL: "${TIROBERTA_API_URL:-http://tiroberta-api:8000}"
-      JWT_SECRET: "${JWT_SECRET:-change-me-in-production-use-long-random-string}"
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
-    volumes:
-      - ./languagetool.config:/app/languagetool.config:ro
-    ports:
-      - "8010:8010"
-    networks:
-      - ti_lt_network
-
   tiroberta-api:
     build:
       context: ./tiroberta-api
@@ -33,19 +12,29 @@ services:
     volumes:
       - ti_lt_hf_cache:/data/hf_cache
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=3)"]
       interval: 15s
       timeout: 5s
       start_period: 60s
       retries: 5
-    networks:
-      - ti_lt_network
 
-networks:
-  ti_lt_network:
-    driver: bridge
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: ti_languagetool_api
+    restart: unless-stopped
+    network_mode: host
+    depends_on:
+      - tiroberta-api
+    environment:
+      LT_CONFIG_FILE: "/app/languagetool.config"
+      TIROBERTA_API_URL: "${TIROBERTA_API_URL:-http://127.0.0.1:8000}"
+      JWT_SECRET: "${JWT_SECRET:-change-me-in-production-use-long-random-string}"
+    volumes:
+      - ./languagetool.config:/app/languagetool.config:ro
 
 volumes:
   ti_lt_hf_cache:

@@ -26,12 +26,12 @@ Edit `languagetool.config` using standard LanguageTool `.properties` keys (DB cr
 ```properties
 maxTextLength=20000
 dbDriver=org.mariadb.jdbc.Driver
-dbUrl=jdbc:mysql://host.docker.internal:3306/languagetool
+dbUrl=jdbc:mysql://localhost:3306/languagetool
 dbUsername=languagetool
 dbPassword=asda
 ```
 
-* Use `host.docker.internal` in `dbUrl` to reach MySQL on the Docker host (or `localhost` locally / with `--network host`).
+* Because `api` uses `network_mode: host` in `docker-compose.yml`, `localhost:3306` connects directly to MySQL running on your Linux host (and `api` listens on port `8010`).
 * Supported JDBC URLs: `jdbc:mysql://...`, `jdbc:mariadb://...`, `jdbc:postgresql://...`, `jdbc:sqlite:...`.
 
 ## Quick Start (Docker: `api` + `tiroberta-api`)
@@ -41,7 +41,7 @@ docker compose up --build -d
 ```
 
 * `api` runs on `http://localhost:8010/` and mounts `./languagetool.config:/app/languagetool.config:ro`.
-* `tiroberta-api` runs on `http://localhost:8000/` (`fgaim/tiroberta-base` contextual reranker). `api` automatically calls `http://tiroberta-api:8000/rank-suggestions` and falls back to DFA/frequency ranking while the model warms up or if offline.
+* `tiroberta-api` binds `127.0.0.1:8000` (`fgaim/tiroberta-base` contextual reranker). `api` calls `http://127.0.0.1:8000/rank-suggestions` and falls back to DFA/frequency ranking while the model warms up or if offline.
 
 ### Linux Without Docker Compose
 
