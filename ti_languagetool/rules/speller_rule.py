@@ -1,9 +1,10 @@
 """DFA-backed Tigrinya spell checker rule (MORFOLOGIK_RULE_TI equivalent)."""
 
-from typing import List
+from typing import List, Optional, Tuple
 
 from ..nlp.clitics import ALLOWED_ENCLITICS, FULL_TO_ELIDED_PARTICLE, SPLIT_CONTRACTIONS, split_apostrophe_token
 from ..nlp.geez import ETHIOPIC_WORD_RE, has_archaic_geez, normalize_geez
+from ..nlp.reranker import RerankQuery, TiRoBERTaReranker
 from ..nlp.speller import TigrinyaDFASpeller
 from .base import BaseRule, RuleContext, RuleMatch
 
@@ -15,11 +16,14 @@ class TigrinyaSpellerRule(BaseRule):
     category_name = "Possible Typo"
     issue_type = "misspelling"
 
-    def __init__(self, speller: TigrinyaDFASpeller):
+    def __init__(self, speller: TigrinyaDFASpeller, reranker: Optional[TiRoBERTaReranker] = None):
         self.speller = speller
+        self.reranker = reranker
 
     def check(self, ctx: RuleContext) -> List[RuleMatch]:
         matches: List[RuleMatch] = []
+        pending_rerank: List[Tuple[int, RerankQuery]] = []
+
         for sent in ctx.sentences:
             for tok in sent.words:
                 w = tok.text
@@ -74,11 +78,12 @@ class TigrinyaSpellerRule(BaseRule):
                 if not tok.has_apostrophe and has_archaic_geez(w) and self.speller.in_dfa_or_clitic(norm):
                     continue
 
-                suggestions = self.speller.suggest(
+                cands_with_costs = self.speller.suggest_with_costs(
                     w,
                     max_suggestions=ctx.max_suggestions,
                     ignore_words=ctx.ignore_words,
                 )
+                match_idx = len(matches)
                 matches.append(
                     RuleMatch(
                         rule_id=self.rule_id,
@@ -90,7 +95,28 @@ class TigrinyaSpellerRule(BaseRule):
                         short_message="ናይ ኣጸሓሕፋ ጌጋ",
                         offset=tok.start,
                         length=tok.end - tok.start,
-                        replacements=suggestions,
+                        replacements=[cand for cand, _ in cands_with_costs],
                     )
                 )
+
+                if self.reranker and self.reranker.enabled and len(cands_with_costs) >= 2:
+                    left_ctx = sent.text[: tok.start - sent.start]
+                    right_ctx = sent.text[tok.end - sent.start :]
+                    pending_rerank.append(
+                        (
+                            match_idx,
+                            RerankQuery(
+                                left_context=left_ctx,
+                                right_context=right_ctx,
+                                candidates=cands_with_costs,
+                            ),
+                        )
+                    )
+
+        if pending_rerank and self.reranker:
+            reranked = self.reranker.rerank_batch([q for _, q in pending_rerank])
+            if reranked:
+                for (match_idx, _), new_sugs in zip(pending_rerank, reranked):
+                    matches[match_idx].replacements = new_sugs[: ctx.max_suggestions]
+
         return matches

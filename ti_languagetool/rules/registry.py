@@ -3,6 +3,7 @@
 from pathlib import Path
 from typing import Iterable, List, Optional, Set
 
+from ..nlp.reranker import TiRoBERTaReranker
 from ..nlp.speller import TigrinyaDFASpeller
 from ..nlp.tagger import TigrinyaTagger
 from .base import BaseRule
@@ -17,9 +18,15 @@ from .word_boundary_rule import WordBoundaryRule
 
 
 class RuleRegistry:
-    def __init__(self, data_dir: Path, speller: TigrinyaDFASpeller, tagger: TigrinyaTagger):
+    def __init__(
+        self,
+        data_dir: Path,
+        speller: TigrinyaDFASpeller,
+        tagger: TigrinyaTagger,
+        reranker: Optional[TiRoBERTaReranker] = None,
+    ):
         self.rules: List[BaseRule] = [
-            TigrinyaSpellerRule(speller),
+            TigrinyaSpellerRule(speller, reranker=reranker),
             ApostropheContractionRule(speller),
             ArchaicGeezRule(speller),
             MultipleWhitespaceRule(),

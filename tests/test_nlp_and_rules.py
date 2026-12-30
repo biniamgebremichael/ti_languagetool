@@ -2,10 +2,14 @@
 
 from pathlib import Path
 
+import httpx
 import pytest
 
 from ti_languagetool.config import settings
 from ti_languagetool.nlp.pipeline import TigrinyaPipeline
+from ti_languagetool.nlp.reranker import TiRoBERTaReranker
+from ti_languagetool.nlp.speller import TigrinyaDFASpeller
+from ti_languagetool.nlp.tagger import TigrinyaTagger
 
 DATA_DIR = settings.data_dir
 HAS_SYNCED_DATA = (DATA_DIR / "dfa.pkl.gz").exists() and (DATA_DIR / "pos_lexicon.pkl.gz").exists()
@@ -223,3 +227,56 @@ def test_apostrophe_clitics_and_contractions(pipeline: TigrinyaPipeline):
 
     m_conj = pipeline.check("ከምኡ'ምበር።")
     assert m_conj[0].replacements == ["ከምኡ እምበር"]
+
+
+def test_tiroberta_reranker_and_fallback():
+    captured = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        import json
+
+        body = json.loads(request.content.decode("utf-8"))
+        captured["items"] = body["items"]
+        # Flip order so "ፈረስ" ranks ahead of "ፋራስ" based on sentence context
+        return httpx.Response(
+            200,
+            json={
+                "model": "fgaim/tiroberta-base",
+                "device": "cpu",
+                "results": [
+                    {
+                        "suggestions": [
+                            {"word": "ፈረስ", "mlm_score": -1.1, "edit_cost": 0.2, "combined_score": -1.4},
+                            {"word": "ፋራስ", "mlm_score": -3.5, "edit_cost": 0.2, "combined_score": -3.8},
+                        ]
+                    }
+                ],
+            },
+        )
+
+    speller = TigrinyaDFASpeller.from_words(["ሓደ", "ሰብኣይ", "ፋራስ", "ፈረስ", "ይጋልብ", "ኣሎ"], freqs={"ፋራስ": 9999, "ፈረስ": 10})
+    tagger = TigrinyaTagger.from_dict({})
+    reranker = TiRoBERTaReranker(
+        "http://tiroberta-api:8000",
+        client=httpx.Client(base_url="http://tiroberta-api:8000", transport=httpx.MockTransport(handler)),
+    )
+    pipe = TigrinyaPipeline(settings.data_dir, speller=speller, tagger=tagger, reranker=reranker)
+
+    matches = pipe.check("ሓደ ሰብኣይ ፋርስ ይጋልብ ኣሎ።")
+    sp_m = [m for m in matches if m.rule_id == "MORFOLOGIK_RULE_TI"]
+    assert len(sp_m) == 1
+    assert sp_m[0].replacements[0] == "ፈረስ"
+    assert "ሓደ ሰብኣይ" in captured["items"][0]["left_context"]
+    assert "ይጋልብ ኣሎ።" in captured["items"][0]["right_context"]
+
+    # Graceful fallback when tiroberta-api returns 503
+    down_reranker = TiRoBERTaReranker(
+        "http://tiroberta-api:8000",
+        client=httpx.Client(
+            base_url="http://tiroberta-api:8000",
+            transport=httpx.MockTransport(lambda _: httpx.Response(503)),
+        ),
+    )
+    pipe_down = TigrinyaPipeline(settings.data_dir, speller=speller, tagger=tagger, reranker=down_reranker)
+    fallback_m = pipe_down.check("ሓደ ሰብኣይ ፋርስ ይጋልብ ኣሎ።")
+    assert [m for m in fallback_m if m.rule_id == "MORFOLOGIK_RULE_TI"][0].replacements[0] == "ፋራስ"

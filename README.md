@@ -21,26 +21,44 @@ Lightweight, Tigrinya-only LanguageTool-compatible HTTP server powered by FastAP
 
 ## Configuration (`languagetool.config`)
 
-Edit `languagetool.config` using standard LanguageTool `.properties` keys:
+Edit `languagetool.config` using standard LanguageTool `.properties` keys (DB credentials live here, not in `docker-compose.yml`):
 
 ```properties
 maxTextLength=20000
 dbDriver=org.mariadb.jdbc.Driver
-dbUrl=jdbc:mysql://localhost:3306/languagetool
+dbUrl=jdbc:mysql://host.docker.internal:3306/languagetool
 dbUsername=languagetool
 dbPassword=asda
 ```
 
-* When using `docker compose up --build`, `docker-compose.yml` starts MySQL and mounts `./languagetool.config` at `/app/languagetool.config` (set `dbUrl=jdbc:mysql://mysql:3306/languagetool` for the bundled container, or `jdbc:mysql://host.docker.internal:3306/languagetool` to connect to an external MySQL on your host).
+* Use `host.docker.internal` in `dbUrl` to reach MySQL on the Docker host (or `localhost` locally / with `--network host`).
 * Supported JDBC URLs: `jdbc:mysql://...`, `jdbc:mariadb://...`, `jdbc:postgresql://...`, `jdbc:sqlite:...`.
 
-## Quick Start (Docker)
+## Quick Start (Docker: `api` + `tiroberta-api`)
 
 ```bash
-docker compose up --build
+docker compose up --build -d
 ```
 
-Then open `http://localhost:8010/` (or Swagger docs at `http://localhost:8010/docs`).
+* `api` runs on `http://localhost:8010/` and mounts `./languagetool.config:/app/languagetool.config:ro`.
+* `tiroberta-api` runs on `http://localhost:8000/` (`fgaim/tiroberta-base` contextual reranker). `api` automatically calls `http://tiroberta-api:8000/rank-suggestions` and falls back to DFA/frequency ranking while the model warms up or if offline.
+
+### Linux Without Docker Compose
+
+```bash
+docker network create ti_lt_network
+
+docker build -t tiroberta-api ./tiroberta-api
+docker run -d --name tiroberta-api --restart unless-stopped --network ti_lt_network \
+  -v ti_lt_hf_cache:/data/hf_cache -p 8000:8000 tiroberta-api
+
+docker build -t ti-languagetool .
+docker run -d --name ti-languagetool --restart unless-stopped --network ti_lt_network \
+  --add-host=host.docker.internal:host-gateway \
+  -e TIROBERTA_API_URL=http://tiroberta-api:8000 \
+  -v "$(pwd)/languagetool.config:/app/languagetool.config:ro" \
+  -p 8010:8010 ti-languagetool
+```
 
 ## Syncing Dictionary Updates from `ti_pyfoma`
 

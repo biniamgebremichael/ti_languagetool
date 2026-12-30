@@ -1,23 +1,4 @@
 services:
-  mysql:
-    image: mysql:8.0
-    container_name: ti_languagetool_mysql
-    restart: unless-stopped
-    environment:
-      MYSQL_ROOT_PASSWORD: "${MYSQL_ROOT_PASSWORD:-rootpass}"
-      MYSQL_DATABASE: "${MYSQL_DATABASE:-languagetool}"
-      MYSQL_USER: "${MYSQL_USER:-languagetool}"
-      MYSQL_PASSWORD: "${MYSQL_PASSWORD:-asda}"
-    ports:
-      - "3306:3306"
-    volumes:
-      - ti_lt_mysqldata:/var/lib/mysql
-    healthcheck:
-      test: ["CMD-SHELL", "mysqladmin ping -h localhost -u$${MYSQL_USER:-languagetool} -p$${MYSQL_PASSWORD:-asda} || exit 1"]
-      interval: 5s
-      timeout: 5s
-      retries: 15
-
   api:
     build:
       context: .
@@ -25,17 +6,46 @@ services:
     container_name: ti_languagetool_api
     restart: unless-stopped
     depends_on:
-      mysql:
-        condition: service_healthy
+      - tiroberta-api
     environment:
       LT_CONFIG_FILE: "/app/languagetool.config"
+      TIROBERTA_API_URL: "${TIROBERTA_API_URL:-http://tiroberta-api:8000}"
       JWT_SECRET: "${JWT_SECRET:-change-me-in-production-use-long-random-string}"
-      DEFAULT_MAX_SUGGESTIONS: "${DEFAULT_MAX_SUGGESTIONS:-10}"
-      CORS_ALLOW_ORIGINS: "${CORS_ALLOW_ORIGINS:-http://localhost:8010}"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     volumes:
       - ./languagetool.config:/app/languagetool.config:ro
     ports:
       - "8010:8010"
+    networks:
+      - ti_lt_network
+
+  tiroberta-api:
+    build:
+      context: ./tiroberta-api
+      dockerfile: Dockerfile
+    container_name: ti_languagetool_tiroberta_api
+    restart: unless-stopped
+    environment:
+      MODEL_ID: "${TIROBERTA_MODEL_ID:-fgaim/tiroberta-base}"
+      DEVICE: "${TIROBERTA_DEVICE:-cpu}"
+      EDIT_COST_WEIGHT: "${TIROBERTA_EDIT_COST_WEIGHT:-1.5}"
+    volumes:
+      - ti_lt_hf_cache:/data/hf_cache
+    ports:
+      - "8000:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      start_period: 60s
+      retries: 5
+    networks:
+      - ti_lt_network
+
+networks:
+  ti_lt_network:
+    driver: bridge
 
 volumes:
-  ti_lt_mysqldata:
+  ti_lt_hf_cache:

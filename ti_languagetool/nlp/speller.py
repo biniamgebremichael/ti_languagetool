@@ -363,6 +363,21 @@ class TigrinyaDFASpeller:
         max_suggestions: int = 10,
         ignore_words: Optional[AbstractSet[str]] = None,
     ) -> List[str]:
+        return [
+            cand
+            for cand, _ in self.suggest_with_costs(
+                word,
+                max_suggestions=max_suggestions,
+                ignore_words=ignore_words,
+            )
+        ]
+
+    def suggest_with_costs(
+        self,
+        word: str,
+        max_suggestions: int = 10,
+        ignore_words: Optional[AbstractSet[str]] = None,
+    ) -> List[Tuple[str, float]]:
         w = (word or "").strip()
         if not w or len(w) < 2:
             return []
@@ -378,8 +393,10 @@ class TigrinyaDFASpeller:
             if left and tail in ALLOWED_ENCLITICS and len(left) >= 2:
                 # Suggest without apostrophe (e.g. ክሓቱውን rather than ክሓቱ'ውን)
                 return [
-                    f"{s}{tail}"
-                    for s in self.suggest(left, max_suggestions=max_suggestions, ignore_words=ignore_words)
+                    (f"{s}{tail}", c)
+                    for s, c in self.suggest_with_costs(
+                        left, max_suggestions=max_suggestions, ignore_words=ignore_words
+                    )
                     if self.is_correct(f"{s}{tail}", ignore_words=ignore_words)
                 ]
             return []
@@ -415,7 +432,6 @@ class TigrinyaDFASpeller:
                     candidates[cand] = ccost
 
         # 3. Guided clitic-aware DFA suggestions (only strip affixes present on `norm`)
-        stem_freq_bonus: Dict[str, int] = {}
         matched_prefixes = [pre for pre in (*_PROCLITIC_PREPS, "ዝ", "ኣይ") if norm.startswith(pre)]
         matched_suffixes = [enc for enc in _ALL_STRIPPABLE_ENCLITICS if norm.endswith(enc)]
         affix_pairs: List[Tuple[str, str]] = []
@@ -435,9 +451,6 @@ class TigrinyaDFASpeller:
                 adj = scost + 0.02
                 if wrapped not in candidates or adj < candidates[wrapped]:
                     candidates[wrapped] = adj
-                sc_freq = self.freqs.get(sc, 0)
-                if sc_freq > stem_freq_bonus.get(wrapped, 0):
-                    stem_freq_bonus[wrapped] = sc_freq
 
         if ignore_words:
             for uw in ignore_words:
@@ -447,15 +460,11 @@ class TigrinyaDFASpeller:
                 if dist <= 1.25:
                     candidates[uw] = dist
 
-        def _rank_key(item: Tuple[str, float]) -> Tuple[float, int, int, str]:
+        def _rank_key(item: Tuple[str, float]) -> Tuple[float, int, int, int, str]:
             cand, cost = item
-            freq = max(self.freqs.get(cand, 0), stem_freq_bonus.get(cand, 0))
-            # Curated overrides stay strictly first; frequency breaks & nudges close ties
-            if cost < 0.20:
-                score = round(cost, 3)
-            else:
-                score = round(cost - 0.04 * math.log10(1 + freq), 3)
-            return (score, abs(len(cand) - len(w)), -freq, cand)
+            # Rank purely by phonological/edit cost, length closeness, and morphological simplicity
+            clitic_penalty = 1 if (cand.endswith(("ውን", "ስ", "ዶ")) and not norm.endswith(("ውን", "ስ", "ዶ"))) else 0
+            return (round(cost, 3), abs(len(cand) - len(w)), clitic_penalty, len(cand), cand)
 
         def _is_valid_suggestion(cand: str) -> bool:
             if " " in cand:
@@ -463,4 +472,4 @@ class TigrinyaDFASpeller:
             return self.is_correct(cand, ignore_words=ignore_words)
 
         ranked = sorted(candidates.items(), key=_rank_key)
-        return [cand for cand, _ in ranked if _is_valid_suggestion(cand)][:max_suggestions]
+        return [(cand, cost) for cand, cost in ranked if _is_valid_suggestion(cand)][:max_suggestions]

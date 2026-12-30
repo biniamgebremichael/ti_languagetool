@@ -67,6 +67,7 @@ def create_app(
             "dfa_loaded": p.speller._loaded,
             "vocab_size": p.speller.meta.get("vocab_size"),
             "rules_count": len(p.registry.rules),
+            "tiroberta_enabled": p.reranker.enabled,
         }
 
     @app.get("/", include_in_schema=False)

@@ -92,6 +92,8 @@ class Settings(BaseSettings):
     max_text_length: int = 50000
     default_max_suggestions: int = 10
     cors_allow_origins: str = "*"
+    tiroberta_api_url: Optional[str] = None
+    tiroberta_timeout_seconds: float = 2.5
 
     def apply_lt_config(self, config_path: Optional[Path] = None) -> "Settings":
         """Overlay settings from languagetool.config when present."""
@@ -103,6 +105,8 @@ class Settings(BaseSettings):
             self.max_text_length = int(props["maxTextLength"])
         if "maxTextLengthAnonymous" in props:
             self.max_text_length = int(props["maxTextLengthAnonymous"])
+        if "tirobertaApiUrl" in props and not self.tiroberta_api_url:
+            self.tiroberta_api_url = props["tirobertaApiUrl"]
         if "dbUrl" in props:
             self.database_url = jdbc_to_sqlalchemy_url(
                 props["dbUrl"],

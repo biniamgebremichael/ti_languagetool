@@ -346,7 +346,7 @@ def main() -> None:
 
     flag_bits = {"E": 1, "P": 2, "Z": 4, "A": 8}
     stem_flags: Dict[str, int] = {}
-    stem_freqs: Dict[str, int] = {}
+    stem_pos: Dict[str, List[Tuple[str, str]]] = {}
 
     if stems_tsv.exists():
         print(f"1. Building minimized stem DAFSA from {stems_tsv}...", flush=True)
@@ -358,7 +358,7 @@ def main() -> None:
                     continue
                 st = parts[0]
                 fl_str = parts[1] if len(parts) >= 2 else ""
-                fq = int(parts[2]) if len(parts) >= 3 and parts[2].isdigit() else 0
+                pos_str = parts[2] if len(parts) >= 3 else ""
                 stems.append(st)
                 if fl_str:
                     mask = 0
@@ -366,8 +366,14 @@ def main() -> None:
                         mask |= flag_bits.get(ch, 0)
                     if mask:
                         stem_flags[st] = mask
-                if fq > 1:
-                    stem_freqs[st] = fq
+                if pos_str and ":" in pos_str:
+                    pairs: List[Tuple[str, str]] = []
+                    for item in pos_str.split("|"):
+                        if ":" in item:
+                            lem, tag = item.rsplit(":", 1)
+                            pairs.append((lem, tag))
+                    if pairs:
+                        stem_pos[st] = pairs
         stems.sort()
         word_count = len(stems)
         t_dafsa = time.time()
@@ -375,7 +381,8 @@ def main() -> None:
         arc_count = sum(len(m) for m in trans)
         print(
             f"   Minimized stem DAFSA in {time.time() - t_dafsa:.2f}s: "
-            f"stems={word_count:,}, flagged={len(stem_flags):,}, states={len(is_final):,}, arcs={arc_count:,}",
+            f"stems={word_count:,}, flagged={len(stem_flags):,}, pos_stems={len(stem_pos):,}, "
+            f"states={len(is_final):,}, arcs={arc_count:,}",
             flush=True,
         )
     elif fst_path.exists() and has_pyfoma:
@@ -397,12 +404,7 @@ def main() -> None:
     else:
         raise FileNotFoundError(f"Neither {stems_tsv}, {fst_path}, nor {words_txt} found.")
 
-    print("2. Loading frequencies...", flush=True)
-    freqs = load_frequencies(pyfoma_dir)
-    if stem_freqs:
-        for k, v in stem_freqs.items():
-            if v > freqs.get(k, 0):
-                freqs[k] = v
+    print("2. Writing frequency-free DFA cache...", flush=True)
     meta_path = pyfoma_dir / "build" / "spell_meta.json"
     meta = json.loads(meta_path.read_text(encoding="utf-8")) if meta_path.exists() else {}
     if word_count is not None:
@@ -410,6 +412,7 @@ def main() -> None:
     meta["dfa_states"] = len(is_final)
     meta["dfa_arcs"] = sum(len(m) for m in trans)
     meta["stem_flags_enabled"] = bool(stem_flags)
+    meta["pos_source"] = "ti_stems.tsv" if stem_pos else "legacy"
     meta["synced_from"] = str(pyfoma_dir)
     meta["synced_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
@@ -421,7 +424,7 @@ def main() -> None:
                 "is_final": is_final,
                 "trans": trans,
                 "stem_flags": stem_flags,
-                "freqs": freqs,
+                "freqs": {},
                 "meta": meta,
             },
             fh,
@@ -429,8 +432,44 @@ def main() -> None:
         )
     print(f"   Wrote {dfa_out} ({dfa_out.stat().st_size / 1_048_576:.2f} MB)", flush=True)
 
-    print("3. Building multi-tag POS lexicon...", flush=True)
-    pos_lex = build_multi_pos_lexicon(pyfoma_dir)
+    print("3. Building multi-tag POS lexicon from rule-derived tags...", flush=True)
+    if stem_pos:
+        pos_sets: Dict[str, Set[Tuple[str, str]]] = defaultdict(set)
+        enclitics = ("ን", "ውን", "ስ", "ዶ")
+        for st, pairs in stem_pos.items():
+            pos_sets[st].update(pairs)
+        for st, pairs in stem_pos.items():
+            mask = stem_flags.get(st, 0)
+            if mask & 1:  # E
+                for enc in enclitics:
+                    w = st + enc
+                    if w not in pos_sets:
+                        pos_sets[w].update(pairs)
+            if mask & 2:  # P
+                nom_pairs = [(lem, tag) for lem, tag in pairs if tag != "VB"] or pairs
+                for pre in ("ን", "ብ"):
+                    pw = pre + st
+                    if pw not in pos_sets:
+                        pos_sets[pw].update(nom_pairs)
+                    if mask & 1:
+                        for enc in enclitics:
+                            pew = pw + enc
+                            if pew not in pos_sets:
+                                pos_sets[pew].update(nom_pairs)
+            if mask & 4:  # Z
+                zw = "ዝ" + st
+                vb_pairs = [(lem, "VB") for lem, _ in pairs[:1]]
+                pos_sets[zw].update(vb_pairs)
+            if mask & 8:  # A
+                aw = "ኣይ" + st + "ን"
+                vb_pairs = [(lem, "VB") for lem, _ in pairs[:1]]
+                pos_sets[aw].update(vb_pairs)
+        pos_lex: Dict[str, List[Tuple[str, str]]] = {
+            w: sorted(s, key=lambda p: (0 if p[1] == "VB" else 1, p[1], p[0]))
+            for w, s in pos_sets.items()
+        }
+    else:
+        pos_lex = build_multi_pos_lexicon(pyfoma_dir)
     pos_out = out_dir / "pos_lexicon.pkl.gz"
     with gzip.open(pos_out, "wb", compresslevel=5) as fh:
         pickle.dump(pos_lex, fh, protocol=pickle.HIGHEST_PROTOCOL)
